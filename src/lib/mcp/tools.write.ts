@@ -1,13 +1,14 @@
 // server-only: src/lib/mcp/tools.write.ts
 // The write tools of the MCP endpoint: they add exercises and routines, edit the
 // exercise list of a routine, edit a few fields of an exercise, set the
-// schedule of a day, and run and edit a live workout session. No tool takes
-// a uid, and none removes a document. Every check runs before the batch is opened, so a refused call writes
-// nothing. Documents come only from the builders the app uses (routineDoc,
+// schedule of a day, run and edit a live workout session, mark a stored log as a
+// deload, and set the coach's target of an exercise. No tool takes a uid, and none
+// removes a document. Every check runs before the batch is opened, so a refused call
+// writes nothing. Documents come only from the builders the app uses (routineDoc,
 // exerciseDoc, routineHistoryPlan), so the app and the MCP store the same shape.
 import { z } from 'zod4';
 import type { McpServer } from '@modelcontextprotocol/server';
-import type { Exercise, ExerciseData, ExercisePerformanceEntry, LoggedExercise, LoggedSet, MuscleGroup, PersonalRecord, RoutineExercise, WarmupConfig, WorkoutLog } from '@/types';
+import type { CoachTarget, Exercise, ExerciseData, ExercisePerformanceEntry, LoggedExercise, LoggedSet, MuscleGroup, PersonalRecord, RoutineExercise, WarmupConfig, WorkoutLog } from '@/types';
 import type { RoutineVersion } from '@/types/routineHistory';
 import { MUSCLE_GROUPS_LIST, WARMUP_TEMPLATES } from '@/lib/constants';
 import { buildExerciseDoc } from '@/lib/exerciseDoc';
@@ -16,14 +17,15 @@ import { buildExerciseDocId, toSlug } from '@/lib/ids';
 import { buildRoutineCreateFields, buildRoutineUpdateFields, type RoutineExerciseEntry } from '@/lib/routineDoc';
 import { addRoutineExerciseAt, removeRoutineExerciseAt, replaceRoutineExerciseAt } from '@/lib/routineEditing';
 import { planRoutineVersions } from '@/lib/routineHistoryPlan';
-import { bestPRFromLogs, needsEntryRevert, needsPRRescan, planEntryRevert, planPerformanceEntry } from '@/lib/performanceEntryPlan';
+import { bestPRFromLogs, needsEntryRevert, needsPRRescan, planEntryReplan, planEntryRevert, planPerformanceEntry } from '@/lib/performanceEntryPlan';
+import { exerciseSessions, readCoachTarget } from '@/lib/nextTarget';
 import { isBetterPR } from '@/lib/pr';
 import { parseRepRange } from '@/lib/repGoal';
 import { groupMarks, groupSizeOf, newIncompleteRuns, sameGroups } from '@/lib/setStructureGroups';
 import { slugify } from '@/lib/utils';
 import {
   buildWorkoutLogDoc,
-  lastPerformedSession,
+  lastSessionOrDeload,
   plannedLogExercise,
   prefillSetsFrom,
   type PlannedLogExerciseInput,
@@ -32,6 +34,7 @@ import { SET_STRUCTURE_OPTIONS } from '@/types/setStructure';
 import { withTimeout } from './limits';
 import { isSafeDocId, type McpRepoWithWriteReads, type RawDoc } from './repo.server';
 import {
+  EXERCISE_REMOVABLE_FIELDS,
   MAX_COACH_NOTES_LENGTH,
   MAX_DURATION_MIN,
   type ExerciseFieldChange,
@@ -68,6 +71,7 @@ export const MAX_LOG_EXERCISES = MAX_ROUTINE_EXERCISES;
 /** Same bounds as the app's save: reps 1 to 99, weight 0 to 999 in 0.5 steps. */
 const MAX_REPS = 99;
 const MAX_WEIGHT_KG = 999;
+const MAX_TARGET_REASON_LENGTH = 200;
 const WEIGHT_STEP_KG = 0.5;
 /** How far back start_workout looks for the last session of an exercise before it reads the performance entry. */
 export const PREFILL_WINDOW_DAYS = 180;
@@ -243,6 +247,13 @@ export const writeToolSchemas = {
   repeat_last: z.strictObject({
     exerciseId: docId.describe('Id of an exercise of the open session with no logged set, from get_current_workout'),
   }),
+  set_log_deload: z.strictObject({
+    date: z
+      .string()
+      .refine(isRealYmd, { message: 'must be a calendar day like 2026-11-16' })
+      .describe('The day of the stored workout log, "YYYY-MM-DD", today (Europe/Berlin) or before'),
+    isDeload: z.boolean().describe('true marks the log as a deload, false takes the mark off'),
+  }),
   // Strict: a key this tool does not edit (name, muscleGroup...) is refused, not dropped.
   update_exercise: z.strictObject({
     exerciseId: docId.describe('Exercise id from list_exercises'),
@@ -268,6 +279,35 @@ export const writeToolSchemas = {
       .describe(
         '"perHand": the logged weight is the weight of one dumbbell. "total": the logged weight is both dumbbells added together. null removes it',
       ),
+    progressionSince: z
+      .string()
+      .refine(isRealYmd, { message: 'must be a calendar day like 2026-11-16' })
+      .nullable()
+      .optional()
+      .describe('"YYYY-MM-DD", today (Europe/Berlin) or before: nextTarget and the stall count skip older sessions; null removes it'),
+  }),
+  set_coach_target: z.strictObject({
+    exerciseId: docId.describe('Exercise id from list_exercises'),
+    sets: z
+      .array(
+        z.strictObject({
+          weight: z.number().min(0).max(MAX_WEIGHT_KG).multipleOf(WEIGHT_STEP_KG).describe('Weight in kg, in steps of 0.5; 0 for bodyweight'),
+          reps: z.number().int().min(1).max(MAX_REPS).describe('Repetitions, 1 to 99'),
+        }),
+      )
+      .min(1)
+      .max(MAX_SETS_PER_EXERCISE)
+      .optional()
+      .describe('The target of each set, in order'),
+    hold: z.literal(true).optional().describe('true: do not progress this exercise now; no weight and no reps'),
+    clear: z.literal(true).optional().describe('true takes the stored target off'),
+    reason: z
+      .string()
+      .trim()
+      .min(1)
+      .max(MAX_TARGET_REASON_LENGTH)
+      .optional()
+      .describe('Why, at most 200 characters; required with sets or hold'),
   }),
 };
 
@@ -308,6 +348,8 @@ export type WriteErrorCode =
   | 'has_logged_sets'
   | 'no_logged_set'
   | 'no_last_session'
+  | 'deload_reduced'
+  | 'bad_target'
   | 'conflict'
   | 'write_failed';
 
@@ -401,6 +443,7 @@ const exerciseOut = (id: string, data: Record<string, unknown>) => {
     warmupTemplate: warmupTemplateOf(data),
     loadIncrementKg: typeof data.loadIncrementKg === 'number' ? data.loadIncrementKg : undefined,
     dumbbellLoad: str(data.dumbbellLoad),
+    progressionSince: str(data.progressionSince),
   };
 };
 
@@ -713,7 +756,7 @@ export function createWriteTools({ repo, writes, now = () => new Date() }: Write
           `There are too many logs of "${exerciseId}" to check its personal record again. ${NOTHING_WRITTEN} Correct this set in the app.`,
         );
       }
-      prFromOtherLogs = bestPRFromLogs(logs.rows, exerciseId, date, {}, berlinMidnightMs);
+      prFromOtherLogs = bestPRFromLogs(logs.rows, exerciseId, date, { skipDeload: true }, berlinMidnightMs);
     }
     const plan = planPerformanceEntry({
       existing,
@@ -1210,8 +1253,8 @@ export function createWriteTools({ repo, writes, now = () => new Date() }: Write
         const { date } = session;
         const { row } = sessionRow(session, exerciseId);
         const name = str(row.name) ?? '';
-        // The target get_current_workout shows: the last session that was lifted and was not a deload.
-        const last = lastPerformedSession(await pastLogs(date), exerciseId);
+        // The session get_current_workout shows: the last one lifted outside a deload, else the newest deload.
+        const last = lastSessionOrDeload(await pastLogs(date), exerciseId);
         // Only sets log_set would take: reps 1 to 99 and a weight of 0 to 999, at most 20 per exercise.
         const copied = (last?.sets ?? [])
           .filter(
@@ -1247,7 +1290,7 @@ export function createWriteTools({ repo, writes, now = () => new Date() }: Write
         if (!last || copied.length === 0) {
           return refuse(
             'no_last_session',
-            `No session of "${exerciseId}" in the last ${PREFILL_WINDOW_DAYS} days was lifted outside a deload. ${NOTHING_WRITTEN} Log the sets with log_set.`,
+            `No session of "${exerciseId}" in the last ${PREFILL_WINDOW_DAYS} days was lifted. ${NOTHING_WRITTEN} Log the sets with log_set.`,
           );
         }
 
@@ -1515,6 +1558,10 @@ export function createWriteTools({ repo, writes, now = () => new Date() }: Write
         if (Object.values(input).every(value => value === undefined)) {
           refuse('no_fields', `Give at least one field to change. ${NOTHING_WRITTEN}`);
         }
+        const today = berlinYmd(now());
+        if (input.progressionSince && input.progressionSince > today) {
+          refuse('out_of_window', `"${input.progressionSince}" is after today, ${today} (${WEEK_TIME_ZONE}). ${NOTHING_WRITTEN}`);
+        }
         const doc = await repo.getExercise(exerciseId);
         if (!doc) return refuse('not_found', `No exercise with id "${exerciseId}" in the library. ${NOTHING_WRITTEN}`);
         const stored = doc.data;
@@ -1538,6 +1585,9 @@ export function createWriteTools({ repo, writes, now = () => new Date() }: Write
         if (input.dumbbellLoad !== undefined && differs(input.dumbbellLoad, stored.dumbbellLoad)) {
           change.dumbbellLoad = input.dumbbellLoad;
         }
+        if (input.progressionSince !== undefined && differs(input.progressionSince, stored.progressionSince)) {
+          change.progressionSince = input.progressionSince;
+        }
 
         const changed = Object.keys(change);
         if (changed.length === 0) {
@@ -1553,7 +1603,7 @@ export function createWriteTools({ repo, writes, now = () => new Date() }: Write
           const warmup = typeof stored.warmup === 'object' && stored.warmup !== null ? stored.warmup : {};
           after.warmup = { ...warmup, template: change.warmupTemplate };
         }
-        for (const key of ['loadIncrementKg', 'dumbbellLoad'] as const) {
+        for (const key of EXERCISE_REMOVABLE_FIELDS) {
           if (change[key] === null) delete after[key];
           else if (change[key] !== undefined) after[key] = change[key];
         }
@@ -1603,6 +1653,37 @@ export function createWriteTools({ repo, writes, now = () => new Date() }: Write
         return { ok: true, changed, exercise: exerciseOut(doc.id, after), routinesUpdated };
       }),
 
+    set_coach_target: ({ exerciseId, sets, hold, clear, reason }: Args<'set_coach_target'>) =>
+      run('set_coach_target', async () => {
+        if ([sets, hold, clear].filter(Boolean).length !== 1) {
+          refuse('bad_target', `Give exactly one of sets, hold or clear. ${NOTHING_WRITTEN}`);
+        }
+        if (!clear && !reason) refuse('bad_target', `Give a reason with sets or hold. ${NOTHING_WRITTEN}`);
+        const doc = await repo.getExercise(exerciseId);
+        if (!doc) return refuse('not_found', `No exercise with id "${exerciseId}" in the library. ${NOTHING_WRITTEN}`);
+
+        const stored = readCoachTarget(doc.data.coachTarget);
+        let target: CoachTarget | null = null;
+        if (!clear) {
+          const logs = await repo.listLogsWithExercise(exerciseId);
+          if (logs.truncated) {
+            refuse('conflict', `There are too many logs of this exercise to find its last session. ${NOTHING_WRITTEN}`);
+          }
+          // The target ends when a performed log newer than this one exists.
+          const today = berlinYmd(now());
+          const sessions = exerciseSessions(logs.rows.map(row => ({ ...row.data, date: row.id })), exerciseId);
+          const basedOnDate = sessions.filter(s => s.date <= today).at(-1)?.date ?? null;
+          const common = { reason: reason ?? '', basedOnDate, setAtMs: now().getTime() };
+          target = sets ? { sets: sets.map(({ weight, reps }) => ({ weight, reps })), ...common } : { hold: true, ...common };
+          const same = stored && JSON.stringify({ ...stored, setAtMs: 0 }) === JSON.stringify({ ...target, setAtMs: 0 });
+          if (same) return { ok: true, changed: false, exerciseId, coachTarget: stored };
+        } else if (doc.data.coachTarget === undefined) {
+          return { ok: true, changed: false, exerciseId, coachTarget: null };
+        }
+        await commit('set_coach_target', () => writes.setCoachTarget(exerciseId, target));
+        return { ok: true, changed: true, exerciseId, coachTarget: target };
+      }),
+
     set_schedule_day: ({ date, items }: Args<'set_schedule_day'>) =>
       run('set_schedule_day', async () => {
         const window = scheduleWindow(berlinYmd(now()));
@@ -1639,6 +1720,65 @@ export function createWriteTools({ repo, writes, now = () => new Date() }: Write
 
         await commit('set_schedule_day', () => writes.setScheduleDay(date, stored));
         return { ok: true, date, scheduled: stored.length > 0 ? stored : null };
+      }),
+
+    set_log_deload: ({ date, isDeload }: Args<'set_log_deload'>) =>
+      run('set_log_deload', async () => {
+        const today = berlinYmd(now());
+        if (!isRealYmd(date) || date > today) {
+          refuse('out_of_window', `"${date}" is after today, ${today} (${WEEK_TIME_ZONE}). ${NOTHING_WRITTEN}`);
+        }
+        const doc = (await repo.getLogsBetween(date, date, 1)).rows.find(row => row.id === date);
+        if (!doc) return refuse('not_found', `There is no workout log for ${date}. ${NOTHING_WRITTEN}`);
+        if ((doc.data.isDeload === true) === isDeload) return { ok: true, changed: false, date, isDeload, entries: [] };
+        if (!isDeload && typeof doc.data.deloadParams === 'object' && doc.data.deloadParams !== null) {
+          refuse(
+            'deload_reduced',
+            `The log of ${date} is a deload made in the app, so it holds reduced sets and cannot become a normal session. ${NOTHING_WRITTEN}`,
+          );
+        }
+
+        // One row per exercise, the first one, as every reader of a log takes it. A planned row was never lifted.
+        const rows = new Map<string, Record<string, unknown>>();
+        for (const ex of Array.isArray(doc.data.exercises) ? (doc.data.exercises as unknown[]) : []) {
+          if (typeof ex !== 'object' || ex === null) continue;
+          const row = ex as Record<string, unknown>;
+          if (isSafeDocId(row.exerciseId) && !rows.has(row.exerciseId)) rows.set(row.exerciseId, row);
+        }
+        const performed = [...rows].filter(([, row]) => row.performed !== false);
+        const stored = await Promise.all(performed.map(async ([exerciseId, row]) => ({ exerciseId, row, existing: await readEntry(exerciseId) })));
+        // A mark changes only the entries this log stamped; an unmark plans every one again.
+        const affected = isDeload ? stored.filter(({ existing }) => needsEntryRevert(existing, date, berlinMidnightMs(date))) : stored;
+
+        const logs = await repo.listLogsWithAnyExercise(affected.map(({ exerciseId }) => exerciseId));
+        if (logs.truncated) {
+          refuse('conflict', `There are too many logs to plan the performance entries of ${date} again. ${NOTHING_WRITTEN}`);
+        }
+        const plans = affected.map(({ exerciseId, row, existing }) => {
+          const input = { existing, logs: logs.rows, exerciseId, logDate: date, logDateToMs: berlinMidnightMs };
+          const plan = isDeload
+            ? planEntryRevert({ ...input, keepIfNoOther: true })
+            : planEntryReplan({ ...input, sets: storedSetsOf(row) as LoggedSet[] });
+          const writesEntry = plan.clearPR || Object.keys(plan.fields).length > 0;
+          return {
+            write: { exerciseId, ...plan },
+            writesEntry,
+            out: {
+              exerciseId,
+              name: str(row.name) ?? '',
+              result: !isDeload ? 'replanned' : writesEntry ? 'restored' : 'kept',
+              personalRecord: prOut(plan.clearPR ? null : (plan.fields.personalRecord ?? existing?.personalRecord ?? null)),
+            },
+          };
+        });
+
+        await commit(
+          'set_log_deload',
+          () => writes.setLogDeload(date, isDeload, plans.filter(p => p.writesEntry).map(p => p.write)),
+          'Call get_recent_logs before any retry.',
+        );
+        // An unmark that changes nothing in an entry does not list it.
+        return { ok: true, changed: true, date, isDeload, entries: plans.filter(p => isDeload || p.writesEntry).map(p => p.out) };
       }),
   };
 }
@@ -1801,7 +1941,7 @@ export function registerWriteTools(server: McpServer, deps: WriteToolDeps) {
       title: 'Repeat last session',
       description:
         `Logs in one call the sets of the last session of one exercise: the last one lifted outside a deload in the last ` +
-        `${PREFILL_WINDOW_DAYS} days, the lastSession of get_current_workout, at most its first ${MAX_SETS_PER_EXERCISE} sets. ` +
+        `${PREFILL_WINDOW_DAYS} days (the newest deload when there is no other), the lastSession of get_current_workout, at most its first ${MAX_SETS_PER_EXERCISE} sets. ` +
         `Use it when the owner did exactly that again. ` +
         `Only for an exercise with no logged set (has_logged_sets); with none to copy it is refused (no_last_session). ` +
         `A retry writes nothing (changed false). The personal record follows as with log_set; the answer has ` +
@@ -1915,8 +2055,8 @@ export function registerWriteTools(server: McpServer, deps: WriteToolDeps) {
     {
       title: 'Update exercise',
       description:
-        `Changes fields of one library exercise: target notes, setup notes, rep range text, warm-up template, load increment ` +
-        `and dumbbell mode. Only the fields given are written; the name and the muscle group cannot be changed here. ` +
+        `Changes fields of one library exercise: target notes, setup notes, rep range text, warm-up template, load increment, ` +
+        `dumbbell mode and progressionSince (the first day whose sessions count for nextTarget). Only the fields given are written; the name and the muscle group cannot be changed here. ` +
         `A text change is also copied into every routine that holds the exercise. A warm-up template change applies to new ` +
         `log days only. An edited text of a default exercise is no longer translated in the app. ` +
         `dumbbellLoad "perHand": the logged weight is the weight of one dumbbell. ` +
@@ -1929,6 +2069,23 @@ export function registerWriteTools(server: McpServer, deps: WriteToolDeps) {
       annotations: destructive,
     },
     guard(tools.update_exercise),
+  );
+
+  server.registerTool(
+    'set_coach_target',
+    {
+      title: 'Set coach target',
+      description:
+        `Sets the target of the next session of one exercise by hand: sets (weight and reps per set) or hold true (do not ` +
+        `progress it now), always with a reason; or clear true to go back to the computed target. Give exactly one of ` +
+        `the three (bad_target). It replaces the computed nextTarget in get_current_workout and get_training_summary, ` +
+        `with source "coach". basedOnDate is the day of the newest performed log of the exercise: the target ends by itself ` +
+        `when a newer one exists, so a target set after the first set of a session is logged counts for the next session. ` +
+        `The same values again write nothing (changed false). ${CONFIRM_NOTE} ${RESULT_NOTE}`,
+      inputSchema: writeToolSchemas.set_coach_target,
+      annotations: destructive,
+    },
+    guard(tools.set_coach_target),
   );
 
   server.registerTool(
@@ -1946,5 +2103,24 @@ export function registerWriteTools(server: McpServer, deps: WriteToolDeps) {
       annotations: destructive,
     },
     guard(tools.set_schedule_day),
+  );
+
+  server.registerTool(
+    'set_log_deload',
+    {
+      title: 'Set log deload',
+      description:
+        `Marks the stored workout log of one day, open or closed, as a deload (isDeload true) or takes the mark off (false). ` +
+        `Use it also for a comeback session after a break. A deload is no valid last session: targets, the personal record ` +
+        `and the last performance come from the other sessions. The sets, weights and notes of the log never change. ` +
+        `entries lists each exercise whose performance entry this log had stamped: restored (from the other logs), kept (no ` +
+        `other session outside a deload, so it stays) or replanned (after an unmark), with its personal record now. The ` +
+        `stored value again writes nothing (changed false). A day with no log is refused (not_found), also a day after ` +
+        `today (out_of_window) and taking the mark off a deload made in the app, which holds reduced sets (deload_reduced). ` +
+        `When the /log page is open in the app, reload it after this call. ${CONFIRM_NOTE} ${RESULT_NOTE}`,
+      inputSchema: writeToolSchemas.set_log_deload,
+      annotations: destructive,
+    },
+    guard(tools.set_log_deload),
   );
 }

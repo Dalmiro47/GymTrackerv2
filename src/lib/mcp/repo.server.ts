@@ -7,7 +7,7 @@
 export type ReadSnapshot = { id: string; exists: boolean; data(): Record<string, unknown> | undefined };
 
 export type ReadQuery = {
-  where(field: string, op: '==' | '>=' | '<=' | 'array-contains', value: string): ReadQuery;
+  where(field: string, op: '==' | '>=' | '<=' | 'array-contains' | 'array-contains-any', value: string | string[]): ReadQuery;
   orderBy(field: string, direction?: 'asc' | 'desc'): ReadQuery;
   limit(n: number): ReadQuery;
   get(): Promise<{ docs: ReadSnapshot[] }>;
@@ -27,6 +27,10 @@ export const MAX_ROUTINES = 50;
 export const MAX_EXERCISES = 300;
 /** Upper bound for one workoutLogs read (one doc per day; the widest tool window is 365 days). */
 export const MAX_LOGS = 366;
+/** Upper bound for the logs that hold any of several exercises, over all time. Past it the caller refuses. */
+export const MAX_HISTORY_LOGS = 1000;
+/** The most values Firestore takes in one array-contains-any. */
+const MAX_ANY_VALUES = 30;
 /** Upper bound for one schedule read (one doc per day; the schedule window is at most 35 days). */
 export const MAX_SCHEDULE_DAYS = 35;
 /** Upper bound for one health read (one doc per day; the get_health window is at most 366 days). */
@@ -86,6 +90,11 @@ export type McpWriteReads = {
    * as the app's PR rescan. Past the bound the caller refuses instead of guessing a PR.
    */
   listLogsWithExercise(exerciseId: string): Promise<RawList>;
+  /**
+   * Every log that holds at least one of the exercises, once each, in no order, at
+   * most MAX_HISTORY_LOGS per 30 ids: one read instead of one per exercise.
+   */
+  listLogsWithAnyExercise(exerciseIds: string[]): Promise<RawList>;
 };
 
 export type McpRepoWithWriteReads = McpRepo & McpWriteReads;
@@ -202,6 +211,20 @@ export function createRepo(db: ReadDb, uid: string): McpRepoWithWriteReads {
     async listLogsWithExercise(exerciseId) {
       if (!isSafeDocId(exerciseId)) throw new Error('bad_id');
       return list(db.collection(`${root}/workoutLogs`).where('exerciseIds', 'array-contains', exerciseId), MAX_LOGS);
+    },
+
+    // One field and no orderBy, as above.
+    async listLogsWithAnyExercise(exerciseIds) {
+      if (!exerciseIds.every(isSafeDocId)) throw new Error('bad_id');
+      const ids = [...new Set(exerciseIds)];
+      const chunks = Array.from({ length: Math.ceil(ids.length / MAX_ANY_VALUES) }, (_, i) =>
+        ids.slice(i * MAX_ANY_VALUES, (i + 1) * MAX_ANY_VALUES),
+      );
+      const lists = await Promise.all(
+        chunks.map(chunk => list(db.collection(`${root}/workoutLogs`).where('exerciseIds', 'array-contains-any', chunk), MAX_HISTORY_LOGS)),
+      );
+      const byId = new Map(lists.flatMap(l => l.rows).map(row => [row.id, row]));
+      return { rows: [...byId.values()], truncated: lists.some(l => l.truncated) };
     },
   };
 }

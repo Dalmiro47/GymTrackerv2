@@ -4,12 +4,13 @@
 // the editable fields of an exercise (`update`, which fails when the document is
 // gone), and nothing else: the `WriteDb` type has no other write method to call.
 // A schedule day is a merge that always writes its three fields.
-// A workout log is added with `create` and changed with `update` (its exercises, or
-// the end of its session); a performance entry is a merge in the batch of its log.
+// A workout log is added with `create` and changed with `update` (its exercises, the
+// end of its session, or its deload mark); a performance entry is a merge in the
+// batch of its log.
 // Every path is rooted at users/{uid}; the route passes MCP_OWNER_UID, never a
 // value from the request. This file has no read: the tools read through
 // repo.server.ts and validate before they call anything here.
-import type { DumbbellLoad, ExerciseData, ExercisePerformanceEntry, RoutineData, WarmupTemplate } from '@/types';
+import type { CoachTarget, DumbbellLoad, ExerciseData, ExercisePerformanceEntry, RoutineData, WarmupTemplate } from '@/types';
 import type { RoutineVersion } from '@/types/routineHistory';
 import type { RoutineExerciseEntry } from '@/lib/routineDoc';
 import { isSafeDocId } from './repo.server';
@@ -37,7 +38,7 @@ const WRITE_COLLECTIONS = ['routines', 'exercises', 'routineHistory', 'schedule'
 type WriteCollection = (typeof WRITE_COLLECTIONS)[number];
 
 const EXERCISE_TEXT_FIELDS = ['targetNotes', 'exerciseSetup', 'progressiveOverload'] as const;
-const EXERCISE_REMOVABLE_FIELDS = ['loadIncrementKg', 'dumbbellLoad'] as const;
+export const EXERCISE_REMOVABLE_FIELDS = ['loadIncrementKg', 'dumbbellLoad', 'progressionSince'] as const;
 const PERFORMANCE_ENTRY_FIELDS = ['lastPerformedSets', 'lastPerformedDate', 'personalRecord'] as const;
 /** Same bound as the tool input; the repo checks it again because it is the last stop before the document. */
 export const MAX_COACH_NOTES_LENGTH = 2000;
@@ -73,6 +74,7 @@ export type ExerciseFieldChange = {
   /** null takes the field off the document. */
   loadIncrementKg?: number | null;
   dumbbellLoad?: DumbbellLoad | null;
+  progressionSince?: string | null;
 };
 
 /** One routine that holds the exercise: its new exercise list and the versions to append. */
@@ -99,6 +101,11 @@ export type McpWriteRepo = {
    */
   updateExerciseFields(id: string, change: ExerciseFieldChange, routines: RoutineCascade[]): Promise<void>;
   /**
+   * One batch: `coachTarget` (null takes it off) and `updatedAt` of an existing exercise.
+   * `userEdited` stays as stored: the text of a default exercise did not change.
+   */
+  setCoachTarget(id: string, target: CoachTarget | null): Promise<void>;
+  /**
    * One batch: `date`, `items` and `updatedAt` merged into the schedule document of
    * that day. `items` is replaced whole; an empty list clears the day.
    */
@@ -123,6 +130,12 @@ export type McpWriteRepo = {
    * existing log. It fails when the log is gone.
    */
   finishWorkoutLog(date: string, coachNotes: string, durationMin: number): Promise<void>;
+  /**
+   * One batch: `isDeload` and `deloadApplied` of an existing log, both set to the same
+   * value, plus the merge of each performance entry. Every other field of the log stays
+   * as stored. The batch fails, and writes nothing, when the log is gone.
+   */
+  setLogDeload(date: string, isDeload: boolean, entries: PerformanceEntryWrite[]): Promise<void>;
 };
 
 /**
@@ -153,6 +166,19 @@ export function createWriteRepo(
     versions.map(version => {
       if (version.routineId !== routineId) throw new Error('bad_version');
       return { ref: ref('routineHistory', version.id), data: { ...version } };
+    });
+
+  // The merge of each performance entry; an entry with nothing to write is left out.
+  const entryMerges = (entries: PerformanceEntryWrite[]) =>
+    entries.flatMap(entry => {
+      const entryRef = ref('performanceEntries', entry.exerciseId);
+      // Only the keys named here reach the document, whatever the argument holds.
+      const data: Record<string, unknown> = {};
+      for (const key of PERFORMANCE_ENTRY_FIELDS) {
+        if (entry.fields[key] !== undefined) data[key] = entry.fields[key];
+      }
+      if (entry.clearPR) data.personalRecord = removeField();
+      return Object.keys(data).length > 0 ? [{ ref: entryRef, data }] : [];
     });
 
   return {
@@ -210,6 +236,13 @@ export function createWriteRepo(
       await batch.commit();
     },
 
+    async setCoachTarget(id, target) {
+      const exerciseRef = ref('exercises', id);
+      const batch = db.batch();
+      batch.update(exerciseRef, { coachTarget: target ?? removeField(), updatedAt: serverTimestamp() });
+      await batch.commit();
+    },
+
     async setScheduleDay(date, items) {
       const target = ref('schedule', date);
       if (!Array.isArray(items) || items.length > MAX_SCHEDULE_ITEMS) throw new Error('bad_items');
@@ -254,16 +287,7 @@ export function createWriteRepo(
     async setWorkoutLogExercises(date, fields, entries) {
       const target = ref('workoutLogs', date);
       if (!Array.isArray(fields.exercises) || fields.exercises.length === 0 || !Array.isArray(fields.exerciseIds)) throw new Error('bad_log');
-      const merges = entries.flatMap(entry => {
-        const entryRef = ref('performanceEntries', entry.exerciseId);
-        // Only the keys named here reach the document, whatever the argument holds.
-        const data: Record<string, unknown> = {};
-        for (const key of PERFORMANCE_ENTRY_FIELDS) {
-          if (entry.fields[key] !== undefined) data[key] = entry.fields[key];
-        }
-        if (entry.clearPR) data.personalRecord = removeField();
-        return Object.keys(data).length > 0 ? [{ ref: entryRef, data }] : [];
-      });
+      const merges = entryMerges(entries);
       const batch = db.batch();
       batch.update(target, { exercises: fields.exercises, exerciseIds: fields.exerciseIds });
       for (const merge of merges) batch.set(merge.ref, merge.data, { merge: true });
@@ -276,6 +300,17 @@ export function createWriteRepo(
       if (!Number.isInteger(durationMin) || durationMin < 1 || durationMin > MAX_DURATION_MIN) throw new Error('bad_duration');
       const batch = db.batch();
       batch.update(target, { coachNotes, sessionOpen: false, duration: durationMin });
+      await batch.commit();
+    },
+
+    async setLogDeload(date, isDeload, entries) {
+      const target = ref('workoutLogs', date);
+      if (typeof isDeload !== 'boolean') throw new Error('bad_flag');
+      const merges = entryMerges(entries);
+      const batch = db.batch();
+      // deloadApplied true stops the app from reducing the stored sets when it shows them.
+      batch.update(target, { isDeload, deloadApplied: isDeload });
+      for (const merge of merges) batch.set(merge.ref, merge.data, { merge: true });
       await batch.commit();
     },
   };

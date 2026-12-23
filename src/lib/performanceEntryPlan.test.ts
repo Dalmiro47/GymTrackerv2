@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { ExercisePerformanceEntry, LoggedSet } from '@/types';
-import { bestPRFromLogs, needsEntryRevert, needsPRRescan, planEntryRevert, planPerformanceEntry } from './performanceEntryPlan';
+import { bestPRFromLogs, needsEntryRevert, needsPRRescan, planEntryReplan, planEntryRevert, planPerformanceEntry } from './performanceEntryPlan';
 
 const DAY = '2027-01-15';
 const AT = 1_000_000;
@@ -146,6 +146,45 @@ test('planEntryRevert: a PR from the log day is rescanned over the other logs, o
   assert.equal(needsEntryRevert(prOnly, DAY, 15), true);
   assert.deepEqual(revert(prOnly, logsOf(benchLog(DAY, [[5, 90]]), benchLog('2027-01-08', [[8, 80]]))), {
     fields: { personalRecord: { reps: 8, weight: 80, date: 8, logId: '2027-01-08' } },
+    clearPR: false,
+  });
+});
+
+test('planEntryRevert: a deload log never backs the PR', () => {
+  const existing = { lastPerformedDate: 15, lastPerformedSets: [{ reps: 5, weight: 90 }], personalRecord: { reps: 5, weight: 90, date: 15, logId: DAY } };
+  const logs = logsOf(benchLog(DAY, [[5, 90]]), benchLog('2027-01-12', [[8, 100]], { isDeload: true }), benchLog('2027-01-08', [[8, 80]]));
+  assert.deepEqual(revert(existing, logs).fields.personalRecord, { reps: 8, weight: 80, date: 8, logId: '2027-01-08' });
+});
+
+test('planEntryRevert: keepIfNoOther leaves the entry when no other session was lifted outside a deload', () => {
+  const existing = { lastPerformedDate: 15, lastPerformedSets: [{ reps: 5, weight: 90 }], personalRecord: { reps: 5, weight: 90, date: 15, logId: DAY } };
+  const keep = (logs: ReturnType<typeof logsOf>) =>
+    planEntryRevert({ existing, logs, exerciseId: 'bench', logDate: DAY, logDateToMs: toMs, keepIfNoOther: true });
+  const none = logsOf(
+    benchLog(DAY, [[5, 90]]),
+    benchLog('2027-01-12', [[8, 100]], { isDeload: true }),
+    benchLog('2027-01-10', [[8, 95]], {}, { performed: false }),
+    benchLog('2027-01-09', []),
+  );
+  assert.deepEqual(keep(none), { fields: {}, clearPR: false });
+  assert.deepEqual(keep([...none, ...logsOf(benchLog('2027-01-08', [[8, 80]]))]), {
+    fields: { lastPerformedSets: [{ reps: 8, weight: 80 }], lastPerformedDate: 8, personalRecord: { reps: 8, weight: 80, date: 8, logId: '2027-01-08' } },
+    clearPR: false,
+  });
+});
+
+test('planEntryReplan: an entry backed by another deload goes to the newest valid session, also when that is not this log', () => {
+  const existing = { lastPerformedDate: 20, lastPerformedSets: [{ reps: 5, weight: 99 }], personalRecord: { reps: 5, weight: 99, date: 20, logId: '2027-01-20' } };
+  const deload = benchLog('2027-01-20', [[5, 99]], { isDeload: true });
+  const replan = (logs: ReturnType<typeof logsOf>) =>
+    planEntryReplan({ existing, logs, exerciseId: 'bench', sets: sets([5, 90]), logDate: DAY, logDateToMs: toMs });
+  const own = { reps: 5, weight: 90, date: 15, logId: DAY };
+  assert.deepEqual(replan(logsOf(deload, benchLog(DAY, [[5, 90]]))), {
+    fields: { lastPerformedSets: [{ reps: 5, weight: 90 }], lastPerformedDate: 15, personalRecord: own },
+    clearPR: false,
+  });
+  assert.deepEqual(replan(logsOf(deload, benchLog('2027-01-18', [[6, 80]]), benchLog(DAY, [[5, 90]]))), {
+    fields: { lastPerformedSets: [{ reps: 6, weight: 80 }], lastPerformedDate: 18, personalRecord: own },
     clearPR: false,
   });
 });

@@ -2,9 +2,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { defaultExercises } from '@/lib/defaultExercises';
 import { displayExerciseName } from '@/lib/exerciseDisplay';
-import { createRepo, MAX_ROUTINE_HISTORY, MAX_ROUTINES, type ReadDb } from './repo.server';
+import { createRepo, MAX_HISTORY_LOGS, MAX_ROUTINE_HISTORY, MAX_ROUTINES, type ReadDb } from './repo.server';
 import { createWriteRepo, type WriteDb } from './repo.write.server';
 import type { ToolResult } from './results';
+import { createReadTools } from './tools.read';
 import { createWriteTools, MAX_ROUTINE_EXERCISES, writeToolSchemas } from './tools.write';
 import { berlinMidnightMs } from './week';
 import type { WorkoutLog } from '@/types';
@@ -88,6 +89,7 @@ function fakeDb(
               rows = rows.filter(([, d]) => {
                 const stored = d[field];
                 if (operator === 'array-contains') return Array.isArray(stored) && stored.includes(value);
+                if (operator === 'array-contains-any') return Array.isArray(stored) && stored.some(v => value.includes(v));
                 if (operator === '>=') return stored !== undefined && stored >= value;
                 if (operator === '<=') return stored !== undefined && stored <= value;
                 return stored === value;
@@ -159,7 +161,9 @@ function fakeDb(
   const tools = createWriteTools({ repo: createRepo(db, OWNER), writes: createWriteRepo(db, OWNER, () => TS, () => REMOVE), now: hooks.now ?? NOW });
   const ops = () => batches.flatMap(b => b.ops);
   const get = (path: string) => store.get(ROOT + path);
-  return { tools, batches, ops, get, store };
+  // The read tools on the same documents, to see what a write changes for the coach.
+  const read = createReadTools(createRepo(db, OWNER), hooks.now ?? NOW);
+  return { tools, read, batches, ops, get, store };
 }
 
 // A seeded default whose Spanish name differs from the stored English one.
@@ -226,12 +230,12 @@ const versionsOf = (ops: Op[]) => ops.filter(op => op.path.startsWith(`${ROOT}ro
 
 // ─── Input validation ────────────────────────────────────────────────
 
-test('schemas: exactly the eighteen write tools, and none takes a uid', () => {
+test('schemas: exactly the twenty write tools, and none takes a uid', () => {
   assert.deepEqual(Object.keys(writeToolSchemas).sort(), [
     'add_exercise_to_routine', 'add_workout_exercise', 'create_exercise', 'create_routine', 'finish_workout', 'log_set',
     'remove_exercise_from_routine', 'remove_last_set', 'remove_workout_exercise', 'reorder_routine_exercises',
     'reorder_workout_exercises', 'repeat_last', 'replace_exercise_in_routine', 'replace_workout_exercise',
-    'set_routine_set_structure', 'set_schedule_day', 'start_workout', 'update_exercise',
+    'set_coach_target', 'set_log_deload', 'set_routine_set_structure', 'set_schedule_day', 'start_workout', 'update_exercise',
   ]);
   for (const [name, schema] of Object.entries(writeToolSchemas)) {
     for (const key of Object.keys(schema.shape)) {
@@ -906,10 +910,10 @@ test('replace: a swap inside a group is never refused and keeps the structure', 
 
 // ─── update_exercise ─────────────────────────────────────────────────
 
-test('schemas: update_exercise takes the id and six optional fields, and refuses every other key', () => {
+test('schemas: update_exercise takes the id and seven optional fields, and refuses every other key', () => {
   const s = writeToolSchemas.update_exercise;
   assert.deepEqual(Object.keys(s.shape).sort(), [
-    'dumbbellLoad', 'exerciseId', 'exerciseSetup', 'loadIncrementKg', 'progressiveOverload', 'targetNotes', 'warmupTemplate',
+    'dumbbellLoad', 'exerciseId', 'exerciseSetup', 'loadIncrementKg', 'progressionSince', 'progressiveOverload', 'targetNotes', 'warmupTemplate',
   ]);
   assert.deepEqual(s.parse({ exerciseId: 'row_back', targetNotes: '  Lats ' }), { exerciseId: 'row_back', targetNotes: 'Lats' });
   for (const good of [
@@ -919,6 +923,8 @@ test('schemas: update_exercise takes the id and six optional fields, and refuses
     { exerciseId: 'row_back', loadIncrementKg: 1.25, dumbbellLoad: 'total' },
     { exerciseId: 'row_back', loadIncrementKg: 25 },
     { exerciseId: 'row_back', loadIncrementKg: null, dumbbellLoad: null },
+    { exerciseId: 'row_back', progressionSince: '2027-01-08' },
+    { exerciseId: 'row_back', progressionSince: null },
   ]) {
     assert.equal(s.safeParse(good).success, true, JSON.stringify(good).slice(0, 80));
   }
@@ -940,6 +946,9 @@ test('schemas: update_exercise takes the id and six optional fields, and refuses
     { exerciseId: 'row_back', loadIncrementKg: 0.1 },
     { exerciseId: 'row_back', loadIncrementKg: '2.5' },
     { exerciseId: 'row_back', dumbbellLoad: 'each' },
+    { exerciseId: 'row_back', progressionSince: '2027-02-30' },
+    { exerciseId: 'row_back', progressionSince: '' },
+    { exerciseId: 'row_back', coachTarget: null },
   ]) {
     assert.equal(s.safeParse(bad).success, false, JSON.stringify(bad).slice(0, 80));
   }
@@ -2575,4 +2584,276 @@ test('session edit tools: a log removed before the commit is a conflict; a faile
     refused(result, 'write_failed', read);
     assert.doesNotMatch(result.content[0].text, /secret|users\//);
   }
+});
+
+// ─── set_log_deload ──────────────────────────────────────────────────
+
+const COMEBACK = '2027-01-12';
+/** A closed log where bench was lifted heavier than last week and dips was only planned. */
+const comebackLog = (over: Data = {}): Data => ({
+  id: COMEBACK,
+  date: COMEBACK,
+  routineId: 'push-day',
+  routineName: 'Push Day',
+  notes: 'log note',
+  isDeload: false,
+  deloadApplied: false,
+  exerciseIds: [BENCH, DIPS],
+  exercises: [
+    { id: 'c1', exerciseId: BENCH, name: 'Bench Press', muscleGroup: 'Chest', notes: 'row note', performed: true, sets: [{ id: 'k1', reps: 9, weight: 85 }, { id: 'k2', reps: 6, weight: 85 }] },
+    { id: 'c2', exerciseId: DIPS, name: 'Dips', muscleGroup: 'Triceps', notes: '', performed: false, sets: [{ id: 'k3', reps: 10, weight: 0 }] },
+  ],
+  ...over,
+});
+const comebackEntry = (): Data => ({
+  lastPerformedDate: berlinMidnightMs(COMEBACK),
+  lastPerformedSets: [{ reps: 9, weight: 85 }, { reps: 6, weight: 85 }],
+  personalRecord: { reps: 9, weight: 85, date: berlinMidnightMs(COMEBACK), logId: COMEBACK },
+});
+const comebackSeed = (extra: Record<string, Data> = {}, log: Data = comebackLog()) =>
+  gymSeed({ [`workoutLogs/${COMEBACK}`]: log, [`performanceEntries/${BENCH}`]: comebackEntry(), ...extra });
+const FLAGS_ON = { isDeload: true, deloadApplied: true };
+const FLAGS_OFF = { isDeload: false, deloadApplied: false };
+
+test('schemas: set_log_deload takes a real day and a boolean, and nothing else', () => {
+  const s = writeToolSchemas.set_log_deload;
+  assert.deepEqual(s.parse({ date: COMEBACK, isDeload: true }), { date: COMEBACK, isDeload: true });
+  for (const bad of [{ date: COMEBACK }, { isDeload: true }, { date: '2027-02-30', isDeload: true }, { date: COMEBACK, isDeload: 'yes' }, { date: COMEBACK, isDeload: true, notes: 'x' }]) {
+    assert.equal(s.safeParse(bad).success, false, JSON.stringify(bad));
+  }
+});
+
+test('set_log_deload: a mark writes the two flags and gives the entry back to the other logs, in one batch', async () => {
+  const db = fakeDb(comebackSeed());
+  const out = ok(await db.tools.set_log_deload({ date: COMEBACK, isDeload: true }));
+  assert.deepEqual(lastLogBatch(db, 1), [
+    { kind: 'update', path: `${ROOT}workoutLogs/${COMEBACK}`, data: FLAGS_ON },
+    { kind: 'set', path: `${ROOT}performanceEntries/${BENCH}`, data: benchEntry(), options: { merge: true } },
+  ]);
+  assert.deepEqual(db.get(`workoutLogs/${COMEBACK}`), { ...comebackLog(), ...FLAGS_ON });
+  assert.deepEqual(out, {
+    ok: true,
+    changed: true,
+    date: COMEBACK,
+    isDeload: true,
+    entries: [{ exerciseId: BENCH, name: 'Bench Press', result: 'restored', personalRecord: { weight: 80, reps: 8 } }],
+  });
+});
+
+test('set_log_deload: mark then unmark leaves the log and the performance entries as they were', async () => {
+  const db = fakeDb(comebackSeed());
+  ok(await db.tools.set_log_deload({ date: COMEBACK, isDeload: true }));
+  const out = ok(await db.tools.set_log_deload({ date: COMEBACK, isDeload: false }));
+  assert.deepEqual(lastLogBatch(db, 2)[0], { kind: 'update', path: `${ROOT}workoutLogs/${COMEBACK}`, data: FLAGS_OFF });
+  assert.deepEqual(db.get(`workoutLogs/${COMEBACK}`), comebackLog());
+  assert.deepEqual(db.get(`performanceEntries/${BENCH}`), comebackEntry());
+  assert.equal(db.get(`performanceEntries/${DIPS}`), undefined);
+  assert.deepEqual(out.entries, [{ exerciseId: BENCH, name: 'Bench Press', result: 'replanned', personalRecord: { weight: 85, reps: 9 } }]);
+});
+
+test('set_log_deload: with no other lifted session outside a deload the entry stays, and the round trip changes nothing', async () => {
+  const others = {
+    [`workoutLogs/${LAST_WEEK}`]: { ...lastWeekLog(), isDeload: true },
+    'workoutLogs/2027-01-05': { ...lastWeekLog(), id: '2027-01-05', date: '2027-01-05', exercises: [{ ...lastWeekLog().exercises[0], performed: false }] },
+    'workoutLogs/2027-01-04': { ...lastWeekLog(), id: '2027-01-04', date: '2027-01-04', exercises: [{ ...lastWeekLog().exercises[0], sets: [] }] },
+  };
+  const db = fakeDb(comebackSeed(others));
+  const out = ok(await db.tools.set_log_deload({ date: COMEBACK, isDeload: true }));
+  assert.deepEqual(lastLogBatch(db, 1), [{ kind: 'update', path: `${ROOT}workoutLogs/${COMEBACK}`, data: FLAGS_ON }]);
+  assert.deepEqual(db.get(`performanceEntries/${BENCH}`), comebackEntry());
+  assert.deepEqual(out.entries, [{ exerciseId: BENCH, name: 'Bench Press', result: 'kept', personalRecord: { weight: 85, reps: 9 } }]);
+  ok(await db.tools.set_log_deload({ date: COMEBACK, isDeload: false }));
+  assert.deepEqual(db.get(`performanceEntries/${BENCH}`), comebackEntry());
+});
+
+test('set_log_deload: an entry this log did not stamp is left alone, and no history is read for it', async () => {
+  const db = fakeDb(comebackSeed({ [`performanceEntries/${BENCH}`]: { ...benchEntry(), lastPerformedDate: berlinMidnightMs(YESTERDAY) } }));
+  const out = ok(await db.tools.set_log_deload({ date: COMEBACK, isDeload: true }));
+  assert.equal(lastLogBatch(db, 1).length, 1);
+  assert.deepEqual(out.entries, []);
+});
+
+test('set_log_deload: an unmark never replaces a newer last performance, and the PR still counts', async () => {
+  const newer = { ...lastWeekLog(), id: YESTERDAY, date: YESTERDAY };
+  const stored = { ...benchEntry(), lastPerformedDate: berlinMidnightMs(YESTERDAY) };
+  const db = fakeDb(comebackSeed({ [`workoutLogs/${YESTERDAY}`]: newer, [`performanceEntries/${BENCH}`]: stored }, comebackLog(FLAGS_ON)));
+  ok(await db.tools.set_log_deload({ date: COMEBACK, isDeload: false }));
+  assert.deepEqual(db.get(`performanceEntries/${BENCH}`), { ...stored, personalRecord: comebackEntry().personalRecord });
+});
+
+test('set_log_deload: on an unmark, an entry that another deload log backs does not count as newer', async () => {
+  // Both sessions were marked with no other one, so the newer deload still backs the entry.
+  const deload = { ...lastWeekLog(), id: YESTERDAY, date: YESTERDAY, ...FLAGS_ON };
+  const stored = {
+    lastPerformedDate: berlinMidnightMs(YESTERDAY),
+    lastPerformedSets: [{ reps: 5, weight: 90 }],
+    personalRecord: { reps: 5, weight: 90, date: berlinMidnightMs(YESTERDAY), logId: YESTERDAY },
+  };
+  const db = fakeDb(comebackSeed(
+    { [`workoutLogs/${LAST_WEEK}`]: { ...lastWeekLog(), isDeload: true }, [`workoutLogs/${YESTERDAY}`]: deload, [`performanceEntries/${BENCH}`]: stored },
+    comebackLog(FLAGS_ON),
+  ));
+  ok(await db.tools.set_log_deload({ date: COMEBACK, isDeload: false }));
+  assert.deepEqual(db.get(`performanceEntries/${BENCH}`), comebackEntry());
+});
+
+test('set_log_deload: an open session can be marked; later sets stamp no entry and an unmark plans it', async () => {
+  const db = fakeDb(withOpenLog());
+  ok(await db.tools.log_set({ exerciseId: BENCH, setNumber: 1, weight: 85, reps: 8 }));
+  ok(await db.tools.set_log_deload({ date: TODAY, isDeload: true }));
+  assert.deepEqual(db.get(`performanceEntries/${BENCH}`), benchEntry());
+  ok(await db.tools.log_set({ exerciseId: BENCH, setNumber: 2, weight: 85, reps: 7 }));
+  assert.deepEqual(db.get(`performanceEntries/${BENCH}`), benchEntry());
+  assert.equal(db.get(`workoutLogs/${TODAY}`)!.sessionOpen, true);
+  ok(await db.tools.set_log_deload({ date: TODAY, isDeload: false }));
+  assert.deepEqual(db.get(`performanceEntries/${BENCH}`), {
+    lastPerformedDate: berlinMidnightMs(TODAY),
+    lastPerformedSets: [{ reps: 8, weight: 85 }, { reps: 7, weight: 85 }],
+    personalRecord: { reps: 8, weight: 85, date: berlinMidnightMs(TODAY), logId: TODAY },
+  });
+});
+
+test('set_log_deload: the stored value again writes nothing (changed false)', async () => {
+  for (const isDeload of [true, false]) {
+    const db = fakeDb(comebackSeed({}, comebackLog(isDeload ? FLAGS_ON : FLAGS_OFF)));
+    assert.deepEqual(ok(await db.tools.set_log_deload({ date: COMEBACK, isDeload })), { ok: true, changed: false, date: COMEBACK, isDeload, entries: [] });
+    assert.equal(db.batches.length, 0);
+  }
+});
+
+test('set_log_deload: no log, a future day, and an unmark of a log with reduced sets write nothing', async () => {
+  const db = fakeDb(comebackSeed({}, comebackLog({ ...FLAGS_ON, deloadParams: { volumeMultiplier: 0.5, intensityMultiplier: 0.9 } })));
+  refused(await db.tools.set_log_deload({ date: '2027-01-11', isDeload: true }), 'not_found', db);
+  refused(await db.tools.set_log_deload({ date: '2027-01-16', isDeload: true }), 'out_of_window', db);
+  refused(await db.tools.set_log_deload({ date: COMEBACK, isDeload: false }), 'deload_reduced', db);
+});
+
+test('set_log_deload: too many logs, a failed read and a log removed before the commit change nothing', async () => {
+  const many = Object.fromEntries(
+    Array.from({ length: MAX_HISTORY_LOGS + 1 }, (_, i) => [`workoutLogs/old-${i}`, { date: '2025-01-01', exerciseIds: [BENCH], exercises: [] }]),
+  );
+  const full = fakeDb(comebackSeed(many));
+  refused(await full.tools.set_log_deload({ date: COMEBACK, isDeload: true }), 'conflict', full);
+  const read = fakeDb(comebackSeed(), { failRead: true });
+  refused(await read.tools.set_log_deload({ date: COMEBACK, isDeload: true }), 'write_failed', read);
+  const gone = fakeDb(comebackSeed(), { beforeCommit: store => store.delete(`${ROOT}workoutLogs/${COMEBACK}`) });
+  failed(await gone.tools.set_log_deload({ date: COMEBACK, isDeload: true }), 'conflict');
+  assert.deepEqual(gone.get(`performanceEntries/${BENCH}`), comebackEntry());
+});
+
+test('log_set: the PR rescan skips a log marked as a deload', async () => {
+  const pr = { reps: 8, weight: 90, date: berlinMidnightMs(TODAY), logId: TODAY };
+  const log = logWith(logRow(BENCH, { performed: true, sets: [{ id: 's', reps: 8, weight: 90 }] }), logRow(DIPS));
+  const db = fakeDb(editSeed(log, {
+    [`workoutLogs/${COMEBACK}`]: comebackLog(FLAGS_ON),
+    [`performanceEntries/${BENCH}`]: { ...benchEntry(), personalRecord: pr },
+  }));
+  ok(await db.tools.log_set({ exerciseId: BENCH, setNumber: 1, weight: 60, reps: 8, overwrite: true }));
+  assert.deepEqual(db.get(`performanceEntries/${BENCH}`)!.personalRecord, benchEntry().personalRecord);
+});
+
+test('repeat_last: with only deload sessions the newest of them is copied', async () => {
+  const db = fakeDb(editSeed(openLog(), { [`workoutLogs/${LAST_WEEK}`]: { ...lastWeekLog(), ...FLAGS_ON } }));
+  const out = ok(await db.tools.repeat_last({ exerciseId: BENCH }));
+  assert.equal(out.from, LAST_WEEK);
+  assert.deepEqual(out.exercise.sets, [{ setNumber: 1, weight: 80, reps: 8 }, { setNumber: 2, weight: 80, reps: 7 }]);
+  assert.equal(ok(await db.tools.repeat_last({ exerciseId: BENCH })).changed, false);
+});
+
+// ─── progressionSince and set_coach_target ───────────────────────────
+
+test('update_exercise: progressionSince is a day up to today, touches no routine, and null removes it', async () => {
+  const db = fakeDb(gymSeed());
+  refused(await db.tools.update_exercise({ exerciseId: BENCH, progressionSince: '2027-01-16' }), 'out_of_window', db);
+  const out = ok(await db.tools.update_exercise({ exerciseId: BENCH, progressionSince: TODAY }));
+  assert.deepEqual(out.changed, ['progressionSince']);
+  assert.equal(out.exercise.progressionSince, TODAY);
+  assert.deepEqual(db.ops().map(op => [op.path, op.data]), [[`${ROOT}exercises/${BENCH}`, { progressionSince: TODAY, userEdited: true, updatedAt: TS }]]);
+  assert.deepEqual(ok(await db.tools.update_exercise({ exerciseId: BENCH, progressionSince: TODAY })).changed, []);
+  assert.equal(db.batches.length, 1);
+  const cleared = ok(await db.tools.update_exercise({ exerciseId: BENCH, progressionSince: null }));
+  assert.equal('progressionSince' in cleared.exercise, false);
+  assert.equal('progressionSince' in db.get(`exercises/${BENCH}`)!, false);
+});
+
+test('schemas: set_coach_target takes bounded sets, a hold or a clear, and a short reason', () => {
+  const s = writeToolSchemas.set_coach_target;
+  const sets = [{ weight: 82.5, reps: 6 }];
+  assert.deepEqual(s.parse({ exerciseId: BENCH, sets, reason: ' Go ' }), { exerciseId: BENCH, sets, reason: 'Go' });
+  for (const bad of [
+    { exerciseId: BENCH, sets: [], reason: 'x' },
+    { exerciseId: BENCH, sets: Array.from({ length: 21 }, () => sets[0]), reason: 'x' },
+    { exerciseId: BENCH, sets: [{ weight: 82.3, reps: 6 }], reason: 'x' },
+    { exerciseId: BENCH, sets: [{ weight: 82.5, reps: 0 }], reason: 'x' },
+    { exerciseId: BENCH, sets: [{ weight: 82.5 }], reason: 'x' },
+    { exerciseId: BENCH, hold: false, reason: 'x' },
+    { exerciseId: BENCH, clear: false },
+    { exerciseId: BENCH, hold: true, reason: 'x'.repeat(201) },
+    { exerciseId: BENCH, hold: true, reason: ' ' },
+    { exerciseId: 'a/b', hold: true, reason: 'x' },
+  ]) assert.equal(s.safeParse(bad).success, false, JSON.stringify(bad).slice(0, 80));
+});
+
+const COACH_SETS = [{ weight: 82.5, reps: 6 }, { weight: 82.5, reps: 6 }];
+
+test('set_coach_target: one update on the exercise, dated on its newest performed log; the same values again write nothing', async () => {
+  const planned = { ...lastWeekLog(), id: YESTERDAY, date: YESTERDAY, exercises: lastWeekLog().exercises.map(ex => ({ ...ex, performed: false })) };
+  const db = fakeDb(gymSeed({ [`workoutLogs/${YESTERDAY}`]: planned }));
+  const target = { sets: COACH_SETS, reason: 'Next step', basedOnDate: LAST_WEEK, setAtMs: NOW_MS };
+  const out = ok(await db.tools.set_coach_target({ exerciseId: BENCH, sets: COACH_SETS, reason: 'Next step' }));
+  assert.deepEqual(out, { ok: true, changed: true, exerciseId: BENCH, coachTarget: target });
+  assert.deepEqual(db.ops(), [{ kind: 'update', path: `${ROOT}exercises/${BENCH}`, data: { coachTarget: target, updatedAt: TS } }]);
+  assert.equal('userEdited' in db.get(`exercises/${BENCH}`)!, false);
+  assert.deepEqual(ok(await db.tools.set_coach_target({ exerciseId: BENCH, sets: COACH_SETS, reason: 'Next step' })), { ...out, changed: false });
+  assert.equal(db.batches.length, 1);
+});
+
+test('set_coach_target: a hold replaces the sets, a clear takes the target off, and a second clear writes nothing', async () => {
+  const db = fakeDb(gymSeed());
+  ok(await db.tools.set_coach_target({ exerciseId: BENCH, sets: COACH_SETS, reason: 'Next step' }));
+  ok(await db.tools.set_coach_target({ exerciseId: BENCH, hold: true, reason: 'Rest it' }));
+  assert.deepEqual(db.get(`exercises/${BENCH}`)!.coachTarget, { hold: true, reason: 'Rest it', basedOnDate: LAST_WEEK, setAtMs: NOW_MS });
+  assert.deepEqual(ok(await db.tools.set_coach_target({ exerciseId: BENCH, clear: true })), { ok: true, changed: true, exerciseId: BENCH, coachTarget: null });
+  assert.equal('coachTarget' in db.get(`exercises/${BENCH}`)!, false);
+  assert.equal(ok(await db.tools.set_coach_target({ exerciseId: BENCH, clear: true })).changed, false);
+  assert.equal(db.batches.length, 3);
+  // Never lifted: no base day.
+  ok(await db.tools.set_coach_target({ exerciseId: ROW, hold: true, reason: 'New lift' }));
+  assert.equal(db.get(`exercises/${ROW}`)!.coachTarget.basedOnDate, null);
+});
+
+test('set_coach_target: not exactly one action, no reason, or an unknown exercise writes nothing', async () => {
+  const db = fakeDb(gymSeed());
+  for (const input of [{}, { reason: 'x' }, { sets: COACH_SETS, hold: true as const, reason: 'x' }, { hold: true as const, clear: true as const, reason: 'x' }, { sets: COACH_SETS }, { hold: true as const }]) {
+    refused(await db.tools.set_coach_target({ exerciseId: BENCH, ...input }), 'bad_target', db);
+  }
+  refused(await db.tools.set_coach_target({ exerciseId: 'nope', clear: true }), 'not_found', db);
+});
+
+test('set_coach_target: the target stays active while sets are logged and expires after that session', async () => {
+  let nowMs = NOW_MS;
+  const db = fakeDb(gymSeed(), { now: () => new Date(nowMs) });
+  const targetNow = async () => {
+    const { session } = ok(await db.read.get_current_workout({}));
+    return session.exercises.find((ex: Data) => ex.exerciseId === BENCH).nextTarget;
+  };
+  ok(await db.tools.set_coach_target({ exerciseId: BENCH, sets: COACH_SETS, reason: 'Next step' }));
+  ok(await db.tools.start_workout({ routineId: 'push-day' }));
+  const active = { source: 'coach', reason: 'Next step', weight: 82.5, reps: [6, 6], basedOn: { date: LAST_WEEK, isDeload: false } };
+  assert.deepEqual(await targetNow(), active);
+  for (const setNumber of [1, 2]) {
+    ok(await db.tools.log_set({ exerciseId: BENCH, setNumber, weight: 82.5, reps: 6 }));
+    assert.deepEqual(await targetNow(), active);
+  }
+  ok(await db.tools.finish_workout({ coachNotes: 'Done.' }));
+
+  nowMs += 2 * 86_400_000;
+  const writes = db.batches.length;
+  ok(await db.tools.start_workout({ routineId: 'push-day' }));
+  assert.deepEqual(await targetNow(), { source: 'engine', reason: 'add_rep', weight: 82.5, reps: [7, 6], basedOn: { date: TODAY, isDeload: false } });
+  const summary = ok(await db.read.get_training_summary({ weeks: 1 }));
+  assert.equal(summary.exercises.find((ex: Data) => ex.exerciseId === BENCH).nextTarget.source, 'engine');
+  // Only the new session was written: the expired target is still stored.
+  assert.equal(db.batches.length, writes + 1);
+  assert.equal(db.get(`exercises/${BENCH}`)!.coachTarget.reason, 'Next step');
 });

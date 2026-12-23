@@ -701,7 +701,8 @@ export const useTrainingLog = (initialDate: Date) => {
       if (isDeload) {
         logToSave.isDeload = true;
         logToSave.deloadApplied = true;
-        logToSave.deloadParams = DEFAULT_DELOAD_PARAMS;
+        // Params mean "these sets were reduced": a log marked as a deload by the MCP has none.
+        logToSave.deloadParams = deloadApplied ? source.deloadParams : DEFAULT_DELOAD_PARAMS;
       } else {
         logToSave.isDeload = false;
         logToSave.deloadApplied = false;

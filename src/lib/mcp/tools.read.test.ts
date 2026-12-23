@@ -109,10 +109,10 @@ const log = (date: string, exercises: Record<string, unknown>[], extra: Record<s
 
 // ─── Input validation ────────────────────────────────────────────────
 
-test('schemas: exactly the nine read tools, and none takes a uid', () => {
+test('schemas: exactly the ten read tools, and none takes a uid', () => {
   assert.deepEqual(Object.keys(toolSchemas).sort(), [
-    'get_current_workout', 'get_exercise_history', 'get_health', 'get_profile', 'get_recent_logs', 'get_routine', 'get_week_status',
-    'list_exercises', 'list_routines',
+    'get_current_workout', 'get_exercise_history', 'get_health', 'get_profile', 'get_recent_logs', 'get_routine', 'get_training_summary',
+    'get_week_status', 'list_exercises', 'list_routines',
   ]);
   for (const [name, schema] of Object.entries(toolSchemas)) {
     for (const key of Object.keys(schema.shape)) {
@@ -947,6 +947,7 @@ test('get_current_workout: the open log with done sets, the next exercise and ea
     repRange: { min: 6, max: 8 },
     loadIncrementKg: 2.5,
     lastSession: { date: '2026-03-09', sets: [{ reps: 8, weight: 80 }] },
+    nextTarget: { source: 'engine', reason: 'confirm_top', weight: 80, reps: [8], basedOn: { date: '2026-03-09', isDeload: false } },
   });
   // A planned exercise has no sets of its own: the stored ones are a copy. The override is the structure.
   assert.deepEqual(second, {
@@ -961,6 +962,7 @@ test('get_current_workout: the open log with done sets, the next exercise and ea
     warmupTemplate: 'MACHINE_COMPOUND',
     dumbbellLoad: 'perHand',
     lastSession: { date: '2026-03-09', sets: [{ reps: 10, weight: 50 }, { reps: 9, weight: 50 }] },
+    nextTarget: { source: 'engine', reason: 'add_rep', weight: 50, reps: [10, 10], basedOn: { date: '2026-03-09', isDeload: false } },
   });
   // Gone from the library: the log's copy of the range, and no last session.
   assert.deepEqual(third, {
@@ -973,6 +975,7 @@ test('get_current_workout: the open log with done sets, the next exercise and ea
     repRange: { min: 5, max: 8 },
     inLibrary: false,
     lastSession: null,
+    nextTarget: { source: 'engine', reason: 'no_session', weight: null, reps: null, basedOn: null },
   });
 
   assert.deepEqual(calls[0], ['getLogsBetween', '2026-03-15', '2026-03-16', 2]);
@@ -1190,3 +1193,138 @@ test('get_health: a missing or non-numeric new field is left out', async () => {
     { date: '2026-03-11', sleepEndAt: '2026-03-11T06:00:00+01:00' },
   ]);
 });
+
+test('get_current_workout: with only deload sessions, lastSession is the newest one with isDeload true', async () => {
+  const { tools } = fakeRepo({ logs: [openSession('2026-03-16'), history[0], history[1]], library: sessionLibrary });
+  const [, second] = body(await tools.get_current_workout({})).session.exercises;
+  assert.deepEqual(second.lastSession, { date: '2026-03-13', sets: [{ reps: 10, weight: 20 }], isDeload: true });
+});
+
+test('get_current_workout: nextTarget stays the same while the sets of the session are logged', async () => {
+  const targetsWith = async (sets: Array<{ reps: number; weight: number }>) => {
+    const session = openSession('2026-03-16');
+    const exercises = (session.data.exercises as Record<string, unknown>[]).map(ex => ({ ...ex, performed: sets.length > 0, sets }));
+    const { tools } = fakeRepo({ logs: [{ id: session.id, data: { ...session.data, exercises } }, ...history], library: sessionLibrary });
+    return body(await tools.get_current_workout({})).session.exercises.map((ex: { nextTarget: unknown }) => ex.nextTarget);
+  };
+  const before = await targetsWith([]);
+  assert.deepEqual(await targetsWith([{ reps: 10, weight: 50 }]), before);
+  assert.deepEqual(await targetsWith([{ reps: 10, weight: 50 }, { reps: 10, weight: 50 }]), before);
+});
+
+// ─── get_training_summary ────────────────────────────────────────────
+
+const workRow = (exerciseId: string, reps: number[], weight = 50, over: Record<string, unknown> = {}) => ({
+  exerciseId, name: 'My Lift', muscleGroup: 'Back', performed: true, sets: reps.map((r, i) => ({ id: `s${i}`, reps: r, weight })), ...over,
+});
+const libraryDoc = (id: string, data: Record<string, unknown> = {}): RawDoc => ({ id, data: { name: 'My Lift', muscleGroup: 'Back', progressiveOverload: '8-10 reps', ...data } });
+const inRoutine = (id: string, ...exercises: Array<[string, string]>): RawDoc => ({
+  id, data: { name: id, order: 0, exercises: exercises.map(([exId, muscleGroup]) => ({ id: exId, name: 'Routine copy', muscleGroup })) },
+});
+
+test('schemas: get_training_summary weeks is an integer from 1 to 26, default 6', () => {
+  const s = toolSchemas.get_training_summary;
+  assert.deepEqual(s.parse({}), { weeks: 6 });
+  assert.deepEqual(s.parse({ weeks: 26 }), { weeks: 26 });
+  for (const weeks of [0, 27, 1.5, '6', null]) assert.equal(s.safeParse({ weeks }).success, false, String(weeks));
+});
+
+test('get_training_summary: each routine exercise once, Cardio and Other out, with target, stall and last valid session', async () => {
+  const { tools, calls } = fakeRepo({
+    routines: [
+      inRoutine('a', ['my-lift', 'Back'], ['bike', 'Cardio'], ['stretch', 'Other']),
+      inRoutine('b', [seeded.id, seeded.muscleGroup], ['my-lift', 'Back'], ['gone', 'Legs']),
+    ],
+    exercises: [
+      libraryDoc('my-lift', { progressionSince: '2026-02-01' }),
+      libraryDoc('bike', { muscleGroup: 'Cardio' }),
+      libraryDoc('unused'),
+      libraryDoc(seeded.id, { name: seeded.name, muscleGroup: seeded.muscleGroup }),
+    ],
+    logs: [
+      log('2026-03-17', [workRow('my-lift', [10, 10], 99)]),
+      log('2026-03-10', [workRow('my-lift', [9, 8])], { isDeload: true }),
+      log('2026-03-03', [workRow('my-lift', [9, 8])]),
+      log('2026-01-20', [workRow('my-lift', [10, 10])]),
+    ],
+    profile: { language: 'es' },
+  });
+  const out = body(await tools.get_training_summary({ weeks: 2 }));
+  assert.equal(out.today, '2026-03-16');
+  const none = { source: 'engine', reason: 'no_session', weight: null, reps: null, basedOn: null };
+  assert.deepEqual(out.exercises, [
+    {
+      exerciseId: 'my-lift',
+      name: 'My Lift',
+      muscleGroup: 'Back',
+      progressionSince: '2026-02-01',
+      stalledSessions: 0,
+      stalled: false,
+      nextTarget: { source: 'engine', reason: 'add_rep', weight: 50, reps: [9, 9], basedOn: { date: '2026-03-03', isDeload: false } },
+      lastValidSession: { date: '2026-03-03', weight: 50, reps: [9, 8] },
+    },
+    { exerciseId: seeded.id, name: seeded.name, displayName: seededEs, muscleGroup: seeded.muscleGroup, stalledSessions: 0, stalled: false, nextTarget: none, lastValidSession: null },
+    { exerciseId: 'gone', name: 'Routine copy', muscleGroup: 'Legs', inLibrary: false, stalledSessions: 0, stalled: false, nextTarget: { ...none, reason: 'no_range' }, lastValidSession: null },
+  ]);
+  // The log of tomorrow is not read; the weeks are the asked ones, the deload signal sees the whole window.
+  assert.deepEqual(out.weeks.map((w: { week: string }) => w.week), ['2026-W11', '2026-W12']);
+  assert.equal(out.deload.weeksSinceDeload, 0);
+  // Four reads, the logs bounded to one document per day.
+  assert.deepEqual(calls.map(c => c[0]).sort(), ['getLogsBetween', 'getProfile', 'listExercises', 'listRoutines']);
+  assert.deepEqual(calls.find(c => c[0] === 'getLogsBetween'), ['getLogsBetween', '2025-09-17', '2026-03-16', 182]);
+});
+
+test('get_training_summary: on a Sunday the oldest of 26 weeks still starts on its Monday', async () => {
+  const { tools, calls } = fakeRepo({ logs: [log('2025-09-15', [workRow('my-lift', [10])])] }, () => new Date('2026-03-15T11:00:00Z'));
+  const out = body(await tools.get_training_summary({ weeks: 26 }));
+  assert.deepEqual(calls.find(c => c[0] === 'getLogsBetween'), ['getLogsBetween', '2025-09-15', '2026-03-15', 182]);
+  assert.deepEqual(out.weeks[0], { week: '2025-W38', sessions: 1, deloadSessions: 0, hardSets: { Back: 1 } });
+});
+
+test('get_training_summary: a stalled exercise counts for the deload only when its last valid session is at most 42 days old', async () => {
+  const ids = ['lift-a', 'lift-b', 'lift-c'];
+  const reasons = async (dates: string[]) => {
+    const { tools } = fakeRepo({
+      routines: [inRoutine('a', ...ids.map((id): [string, string] => [id, 'Back']))],
+      exercises: ids.map(id => libraryDoc(id)),
+      // The current week has a deload, so only the stalled exercises can give a reason.
+      logs: [log('2026-03-16', [workRow('other', [10])], { isDeload: true }), ...dates.map(date => log(date, ids.map(id => workRow(id, [9, 9]))))],
+    });
+    const out = body(await tools.get_training_summary({ weeks: 6 }));
+    assert.equal(out.exercises.every((ex: { stalled: boolean }) => ex.stalled), true);
+    return out.deload;
+  };
+  // 42 days before 2026-03-16 is 2026-02-02.
+  assert.deepEqual(await reasons(['2026-02-02', '2026-01-30', '2026-01-28', '2026-01-26']), { suggested: true, reasons: ['stalled_exercises'], weeksSinceDeload: 0 });
+  assert.deepEqual(await reasons(['2026-02-01', '2026-01-30', '2026-01-28', '2026-01-26']), { suggested: false, reasons: [], weeksSinceDeload: 0 });
+});
+
+test('get_training_summary: 25 exercises and 26 weeks stay under 30,000 characters, and a repo failure is a generic error', async t => {
+  const groups = ['Chest', 'Back', 'Legs', 'Shoulders', 'Biceps', 'Triceps', 'Abs'];
+  const ids = Array.from({ length: 25 }, (_, i) => `incline-dumbbell-bench-press-neutral-grip-${i}`);
+  const groupOf = (i: number) => groups[i % groups.length];
+  const name = 'Incline Dumbbell Bench Press Neutral Grip Long';
+  const { tools } = fakeRepo({
+    routines: [inRoutine('a', ...ids.map((id, i): [string, string] => [id, groupOf(i)]))],
+    exercises: ids.map((id, i) => libraryDoc(id, { name, muscleGroup: groupOf(i), progressionSince: '2025-09-20', coachTarget: LONG_COACH_TARGET })),
+    logs: Array.from({ length: 180 }, (_, i) => {
+      const date = new Date(Date.UTC(2026, 2, 16 - i)).toISOString().slice(0, 10);
+      return log(date, ids.map((id, n) => ({ ...workRow(id, [12, 11, 11, 10, 10], 102.5), muscleGroup: groupOf(n) })), { isDeload: i % 40 === 39 });
+    }),
+  });
+  const result = await tools.get_training_summary({ weeks: 26 });
+  const out = body(result);
+  assert.equal(out.exercises.length, 25);
+  assert.equal(out.weeks.length, 26);
+  t.diagnostic(`get_training_summary size: ${result.content[0].text.length} characters`);
+  assert.ok(result.content[0].text.length < 30_000, String(result.content[0].text.length));
+
+  const failed = await fakeRepo({ fail: true }).tools.get_training_summary({ weeks: 6 });
+  assert.equal(failed.isError, true);
+  assert.doesNotMatch(failed.content[0].text, /secret|users\//);
+});
+
+/** The longest reason set_coach_target takes, on 5 sets of different weights. */
+const LONG_COACH_TARGET = {
+  sets: [105, 102.5, 100, 97.5, 95].map(weight => ({ weight, reps: 12 })), reason: 'x'.repeat(200), basedOnDate: '2026-03-16', setAtMs: 1,
+};

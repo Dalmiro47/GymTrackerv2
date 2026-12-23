@@ -42,6 +42,13 @@ export interface WarmupConfig {
 /** How a logged dumbbell weight reads: the weight of one dumbbell, or of both together. */
 export type DumbbellLoad = 'perHand' | 'total';
 
+/** A target the coach set by hand; it replaces the engine's one until a newer session is logged. */
+export type CoachTarget = ({ sets: { weight: number; reps: number }[] } | { hold: true }) & {
+  reason: string;
+  basedOnDate: string | null; // Day of the newest performed log when it was set
+  setAtMs: number;
+};
+
 export interface Exercise {
   id: string; // Firestore document ID
   name: string;
@@ -54,9 +61,11 @@ export interface Exercise {
   warmup?: WarmupConfig;
   userEdited?: boolean; // NEW: flag to indicate user has modified this exercise
   trackProgression?: boolean; // Optional override: force key (true) / accessory (false) in the progression detector
-  // Written by the MCP `update_exercise` tool only; the app has no input and no reader for these two yet.
+  // Written by the MCP tools `update_exercise` and `set_coach_target` only; the app has no input and no reader for these four yet.
   loadIncrementKg?: number; // Smallest weight step of this machine or bar, e.g. 2.5 or 5
   dumbbellLoad?: DumbbellLoad;
+  progressionSince?: string; // YYYY-MM-DD: the progression engine skips older sessions
+  coachTarget?: CoachTarget;
 }
 
 export type ExerciseData = Omit<Exercise, 'id'>;

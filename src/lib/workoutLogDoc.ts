@@ -210,3 +210,18 @@ export function lastPerformedSession(logs: StoredLog[], exerciseId: string): { d
   }
   return null;
 }
+
+/**
+ * The session to repeat or compare with: the last one lifted outside a deload, or,
+ * when every lifted session in `logs` is a deload, the newest of them with `isDeload`
+ * true. `logs` is newest first. A performance entry never takes the fallback.
+ */
+export function lastSessionOrDeload(
+  logs: StoredLog[],
+  exerciseId: string,
+): { date: string; sets: SetValues[]; isDeload?: true } | null {
+  const last = lastPerformedSession(logs, exerciseId);
+  if (last) return last;
+  const deload = lastPerformedSession(logs.map(log => ({ ...log, isDeload: false })), exerciseId);
+  return deload ? { ...deload, isDeload: true } : null;
+}
