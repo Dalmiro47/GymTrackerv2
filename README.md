@@ -69,4 +69,5 @@ firebase deploy --only firestore:rules
 - `public/`: static assets
 - `firestore.rules`: Cloud Firestore security rules
 - `docs/`: decision log and the mobile chat panel recipe
-- `CLAUDE.md`: commands, code map, standards and gotchas for working in this repo
+- `AGENTS.md`: shared agent guidance: commands, code map, standards and gotchas for working in this repo
+- `CLAUDE.md`: Claude Code wrapper that imports `AGENTS.md` and holds the Ship lines

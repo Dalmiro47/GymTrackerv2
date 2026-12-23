@@ -1,8 +1,14 @@
 # Decisions
 
-Newest first. Dates carry only the precision that was recorded. Rules live in CLAUDE.md; this file holds the longer why and what was rejected.
+Newest first. Dates carry only the precision that was recorded. Rules live in AGENTS.md; this file holds the longer why and what was rejected.
 
 `REVIEW.md`, cited below, is the 2026-06-11 code review, removed from the tree and kept in git history (added in commit `aadc5dc`).
+
+## 2026-12-23: Shared agent guidance lives in AGENTS.md
+
+- **Decision:** `AGENTS.md` is the single source of agent guidance; `CLAUDE.md` is a thin wrapper that imports it and keeps only the Ship exception and Ship gate lines. brain-sync edits `AGENTS.md`.
+- **Why:** the repo is used from Claude Code and Codex CLI, and Codex reads `AGENTS.md`. The Ship lines stay in `CLAUDE.md` because the dds guard and ship read them there from `origin`.
+- **Rejected:** two full copies of the rules, because they drift.
 
 ## 2026-11-25: MCP routine reorder also refuses a change of pairs
 
