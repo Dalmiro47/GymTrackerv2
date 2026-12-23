@@ -244,7 +244,7 @@ const recomputePRFromLogs = async (
   userId: string,
   exerciseId: string,
   excludeLogId: string,
-  opts: { skipDeload?: boolean } = {}
+  opts: { skipDeload?: boolean } = { skipDeload: true }
 ): Promise<PersonalRecordValue> => {
   const logsCol = collection(db, getUserWorkoutLogsCollectionPath(userId));
   const snap = await getDocs(query(logsCol, where("exerciseIds", "array-contains", exerciseId)));

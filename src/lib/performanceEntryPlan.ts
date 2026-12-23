@@ -138,39 +138,86 @@ export type EntryRevertInput = {
   logDate: string;
   /** Turns a log id into the midnight the entry stores. */
   logDateToMs: (logId: string) => number;
+  /** True leaves the entry as stored when no other session was lifted outside a deload (a deload mark). */
+  keepIfNoOther?: boolean;
 };
+
+/** True when the log holds a session of the exercise with at least one set that has reps. */
+const hasLiftedSets = (log: StoredLogDoc, exerciseId: string): boolean =>
+  !!lastPerformedSession([log.data], exerciseId)?.sets.some(s => Number(s.reps) > 0);
+
+/** The last performance as the newest of `logs` outside a deload holds it, or [] and null when there is none. */
+function lastPerformanceFrom(logs: StoredLogDoc[], exerciseId: string, logDateToMs: (logId: string) => number) {
+  const newestFirst = [...logs].sort((a, b) => b.id.localeCompare(a.id)).map(log => ({ ...log.data, date: log.id }));
+  const last = lastPerformedSession(newestFirst, exerciseId);
+  return last
+    ? { lastPerformedSets: validWorkingSets(last.sets as LoggedSet[]), lastPerformedDate: logDateToMs(last.date) }
+    : { lastPerformedSets: [], lastPerformedDate: null };
+}
 
 /**
  * Undoes what the log of `logDate` wrote into the entry, from the other logs. The
  * entry keeps no previous value, so the last performance becomes the newest other
  * session where the exercise was lifted outside a deload, or [] and null when there
- * is none. A PR from that log is rescanned over the other logs, or cleared. A field
- * the log did not stamp stays as stored. The entry document is never deleted.
+ * is none. A PR from that log is rescanned over the other logs that are not a deload,
+ * or cleared. A field the log did not stamp stays as stored. The entry document is
+ * never deleted.
  */
-export function planEntryRevert({ existing, logs, exerciseId, logDate, logDateToMs }: EntryRevertInput): PerformanceEntryPlan {
+export function planEntryRevert({ existing, logs, exerciseId, logDate, logDateToMs, keepIfNoOther }: EntryRevertInput): PerformanceEntryPlan {
   const fields: PerformanceEntryPlan['fields'] = {};
   let clearPR = false;
   if (!existing) return { fields, clearPR };
 
+  let others = logs.filter(log => log.id !== logDate);
+  if (keepIfNoOther) {
+    others = others.filter(log => hasLiftedSets(log, exerciseId));
+    if (others.length === 0) return { fields, clearPR };
+  }
+
   if (existing.lastPerformedDate === logDateToMs(logDate)) {
-    const others = logs
-      .filter(log => log.id !== logDate)
-      .sort((a, b) => b.id.localeCompare(a.id))
-      .map(log => ({ ...log.data, date: log.id }));
-    const last = lastPerformedSession(others, exerciseId);
-    if (last) {
-      fields.lastPerformedSets = validWorkingSets(last.sets as LoggedSet[]);
-      fields.lastPerformedDate = logDateToMs(last.date);
-    } else {
-      fields.lastPerformedSets = [];
-      fields.lastPerformedDate = null;
-    }
+    Object.assign(fields, lastPerformanceFrom(others, exerciseId, logDateToMs));
   }
 
   if (existing.personalRecord?.logId === logDate) {
-    const best = bestPRFromLogs(logs, exerciseId, logDate, {}, logDateToMs);
+    const best = bestPRFromLogs(others, exerciseId, logDate, { skipDeload: true }, logDateToMs);
     if (best) fields.personalRecord = best;
     else clearPR = true;
   }
   return { fields, clearPR };
+}
+
+// ─── Replan: a log stops being a deload ──────────────────────────────
+
+export type EntryReplanInput = Omit<EntryRevertInput, 'keepIfNoOther'> & {
+  /** The sets of the exercise in the log of `logDate`. */
+  sets: LoggedSet[];
+};
+
+/**
+ * Plans the entry again for the log of `logDate`, which is a normal session from now
+ * on. The rules are those of a save (`planPerformanceEntry`), so an older log does not
+ * replace a newer last performance. What another deload log still backs (its mark
+ * found no other session) does not count: it goes back to the other logs first.
+ */
+export function planEntryReplan({ existing, logs, exerciseId, sets, logDate, logDateToMs }: EntryReplanInput): PerformanceEntryPlan {
+  const others = logs.filter(log => log.id !== logDate);
+  const deloads = others.filter(log => log.data?.isDeload === true);
+  const prFromOtherLogs = bestPRFromLogs(others, exerciseId, logDate, { skipDeload: true }, logDateToMs);
+
+  const restored: PerformanceEntryPlan['fields'] = {};
+  if (deloads.some(log => logDateToMs(log.id) === existing?.lastPerformedDate)) {
+    Object.assign(restored, lastPerformanceFrom(others, exerciseId, logDateToMs));
+  }
+  const prFromDeload = deloads.some(log => log.id === existing?.personalRecord?.logId);
+  if (prFromDeload && prFromOtherLogs) restored.personalRecord = prFromOtherLogs;
+
+  const plan = planPerformanceEntry({
+    existing: { ...existing, ...restored, ...(prFromDeload ? { personalRecord: prFromOtherLogs } : {}) },
+    sets,
+    logDate,
+    achievedAtMs: logDateToMs(logDate),
+    prFromOtherLogs,
+  });
+  const fields = { ...restored, ...plan.fields };
+  return { fields, clearPR: plan.clearPR || (prFromDeload && !fields.personalRecord) };
 }

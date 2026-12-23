@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createRepo, MAX_EXERCISES, MAX_HEALTH_DAYS, MAX_LOGS, MAX_ROUTINES, MAX_SCHEDULE_DAYS, type ReadDb } from './repo.server';
+import { createRepo, MAX_EXERCISES, MAX_HEALTH_DAYS, MAX_HISTORY_LOGS, MAX_LOGS, MAX_ROUTINES, MAX_SCHEDULE_DAYS, type ReadDb } from './repo.server';
 
 // Fake values only. The fake db records every path and query step, serves canned
 // documents, and throws on anything that is not a read (set, add, update, delete...).
@@ -285,4 +285,21 @@ test('listLogsWithExercise: array-contains on exerciseIds with no orderBy, bound
   await assert.rejects(repo.listLogsWithExercise('a/b'));
   await assert.rejects(repo.listLogsWithExercise(''));
   assert.equal(calls.length, before);
+});
+
+test('listLogsWithAnyExercise: one array-contains-any read per 30 ids, bounded; no id reads nothing', async () => {
+  const { db, calls } = fakeDb({ collections: { [`${ROOT}workoutLogs`]: rows(3) } });
+  const repo = createRepo(db, OWNER);
+  assert.deepEqual(await repo.listLogsWithAnyExercise([]), { rows: [], truncated: false });
+  assert.equal(calls.length, 0);
+  const ids = Array.from({ length: 31 }, (_, i) => `lift-${i}`);
+  const result = await repo.listLogsWithAnyExercise([...ids, 'lift-0']);
+  assert.deepEqual(calls.map(c => c.ops), [
+    [['where', 'exerciseIds', 'array-contains-any', ids.slice(0, 30)], ['limit', MAX_HISTORY_LOGS + 1]],
+    [['where', 'exerciseIds', 'array-contains-any', ids.slice(30)], ['limit', MAX_HISTORY_LOGS + 1]],
+  ]);
+  // A log that both reads return is there once.
+  assert.equal(result.rows.length, 3);
+  await assert.rejects(repo.listLogsWithAnyExercise(['ok', 'a/b']));
+  assert.equal(calls.length, 2);
 });

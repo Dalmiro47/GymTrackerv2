@@ -5,6 +5,7 @@ import type { WorkoutLog } from '@/types';
 import {
   buildWorkoutLogDoc,
   lastPerformedSession,
+  lastSessionOrDeload,
   plannedLogExercise,
   prefillSetsFrom,
   warmupConfigFor,
@@ -225,4 +226,23 @@ test('source: the app service saves through the shared builders', () => {
   assert.match(source, /planPerformanceEntry\(/);
   assert.match(source, /needsPRRescan\(/);
   assert.match(source, /bestPRFromLogs\(/);
+  // A deload log never backs a PR, also when a save or a delete rescans the logs.
+  assert.match(source, /opts: \{ skipDeload\?: boolean \} = \{ skipDeload: true \}/);
+});
+
+test('lastSessionOrDeload: the last session outside a deload, else the newest lifted deload, else null', () => {
+  assert.deepEqual(lastSessionOrDeload(logs, 'bench'), { date: '2027-01-08', sets: [{ reps: 8, weight: 80 }] });
+  assert.deepEqual(lastSessionOrDeload(logs.slice(0, 2), 'bench'), { date: '2027-01-12', sets: [{ reps: 8, weight: 40 }], isDeload: true });
+  assert.equal(lastSessionOrDeload(logs, 'dips'), null);
+});
+
+test('source: an app save of a log that is already a deload keeps its stored deloadParams, or none', () => {
+  const source = readFileSync(new URL('../hooks/useTrainingLog.ts', import.meta.url), 'utf8');
+  assert.match(source, /logToSave\.deloadParams = deloadApplied \? source\.deloadParams : DEFAULT_DELOAD_PARAMS;/);
+  const { doc, clearFields } = buildWorkoutLogDoc('2027-01-12', {
+    id: '2027-01-12', date: '2027-01-12', exercises: [], exerciseIds: [], isDeload: true, deloadApplied: true, deloadParams: undefined,
+  });
+  assert.equal('deloadParams' in doc, false);
+  assert.equal(doc.deloadApplied, true);
+  assert.equal(clearFields.includes('deloadParams'), false);
 });

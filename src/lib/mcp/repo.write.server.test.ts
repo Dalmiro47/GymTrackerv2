@@ -115,14 +115,14 @@ type Forbidden =
   | Extract<keyof WriteBatch, 'delete'>;
 const noForbiddenKey: [Forbidden] extends [never] ? true : false = true;
 
-test('the write surface has no delete, and three update calls: an exercise, the exercises of a log, the end of a session', () => {
+test('the write surface has no delete, and five update calls: an exercise, its coach target, the exercises of a log, the end of a session, the deload mark of a log', () => {
   assert.equal(noForbiddenKey, true);
   const { db } = fakeDb();
   const batch = db.batch();
   assert.deepEqual(Object.keys(batch).sort(), ['commit', 'create', 'set', 'update']);
   const source = readFileSync(new URL('./repo.write.server.ts', import.meta.url), 'utf8');
   assert.doesNotMatch(source, /delete/);
-  assert.equal(source.match(/\.update\(/g)?.length, 3);
+  assert.equal(source.match(/\.update\(/g)?.length, 5);
 });
 
 test('the fake refuses a delete or a document update, so a repo that used one would fail these tests', () => {
@@ -532,4 +532,49 @@ test('every workout write path is the owner\'s log of one real day or one perfor
   const paths = [...docPaths, ...batches.flatMap(b => b.ops.map(op => op.path))];
   assert.equal(paths.length, 8);
   for (const path of paths) assert.match(path, allowed);
+});
+
+test('setLogDeload: one batch; an update of isDeload and deloadApplied only, plus the merge of each entry', async () => {
+  const perfPath = `${ROOT}performanceEntries/cable-fly_chest`;
+  const stored = { id: LOG_DAY, date: LOG_DAY, notes: 'kept', isDeload: false, deloadApplied: false, sessionOpen: true, exercises: logExercises };
+  for (const isDeload of [true, false]) {
+    const { repo, batches, store } = fakeDb({ [LOG_PATH]: stored, [perfPath]: { lastPerformedDate: 1, other: 'kept' } });
+    await repo.setLogDeload(LOG_DAY, isDeload, [
+      { exerciseId: 'cable-fly_chest', fields: { lastPerformedDate: 5 }, clearPR: true },
+      { exerciseId: 'row_back', fields: {}, clearPR: false },
+    ]);
+    assert.equal(batches.length, 1);
+    assert.equal(batches[0].commits, 1);
+    assert.deepEqual(batches[0].ops, [
+      { kind: 'update', path: LOG_PATH, data: { isDeload, deloadApplied: isDeload } },
+      { kind: 'set', path: perfPath, data: { lastPerformedDate: 5, personalRecord: REMOVE }, options: { merge: true } },
+    ]);
+    assert.deepEqual(store.get(LOG_PATH), { ...stored, isDeload, deloadApplied: isDeload });
+  }
+});
+
+test('setLogDeload: a log that is gone, a bad day, a bad id or a value that is no boolean writes nothing', async () => {
+  const { repo, batches, store } = fakeDb();
+  await assert.rejects(repo.setLogDeload('2027-02-30', true, []));
+  await assert.rejects(repo.setLogDeload(LOG_DAY, 'yes' as unknown as boolean, []));
+  await assert.rejects(repo.setLogDeload(LOG_DAY, true, [{ exerciseId: 'a/b', fields: { lastPerformedDate: 5 }, clearPR: false }]));
+  assert.equal(batches.length, 0);
+  await assert.rejects(repo.setLogDeload(LOG_DAY, true, [{ exerciseId: 'row_back', fields: { lastPerformedDate: 5 }, clearPR: false }]));
+  assert.equal(store.size, 0);
+});
+
+test('setCoachTarget: one update of coachTarget and updatedAt, never userEdited; null takes the field off', async () => {
+  const path = `${ROOT}exercises/cable-fly_chest`;
+  const { repo, batches, store } = fakeDb({ [path]: storedExercise });
+  const target = { sets: [{ weight: 20, reps: 12 }], reason: 'Slow reps', basedOnDate: '2027-01-08', setAtMs: 5 };
+  await repo.setCoachTarget('cable-fly_chest', target);
+  assert.deepEqual(batches[0].ops, [{ kind: 'update', path, data: { coachTarget: target, updatedAt: TS } }]);
+  assert.deepEqual(store.get(path), { ...storedExercise, coachTarget: target, updatedAt: TS });
+  await repo.setCoachTarget('cable-fly_chest', null);
+  assert.deepEqual(batches[1].ops, [{ kind: 'update', path, data: { coachTarget: REMOVE, updatedAt: TS } }]);
+  assert.deepEqual(store.get(path), { ...storedExercise, updatedAt: TS });
+  await assert.rejects(repo.setCoachTarget('a/b', target));
+  assert.equal(batches.length, 2);
+  await assert.rejects(repo.setCoachTarget('gone_chest', target));
+  assert.equal(store.size, 1);
 });

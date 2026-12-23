@@ -61,7 +61,7 @@ const initialize = {
 
 const READ_TOOLS = [
   'get_current_workout', 'get_exercise_history', 'get_health', 'get_profile', 'get_recent_logs', 'get_routine',
-  'get_week_status', 'list_exercises', 'list_routines',
+  'get_training_summary', 'get_week_status', 'list_exercises', 'list_routines',
 ];
 // Write tool -> destructiveHint.
 const WRITE_TOOLS: Record<string, boolean> = {
@@ -79,6 +79,8 @@ const WRITE_TOOLS: Record<string, boolean> = {
   repeat_last: false,
   replace_exercise_in_routine: true,
   replace_workout_exercise: false,
+  set_coach_target: true,
+  set_log_deload: true,
   set_routine_set_structure: true,
   set_schedule_day: true,
   start_workout: false,
@@ -90,7 +92,7 @@ const NO_CONFIRM_NOTE = [
   'reorder_workout_exercises', 'remove_last_set', 'repeat_last',
 ];
 
-test('HTTP: initialize, then tools/list returns exactly the nine read tools and the eighteen write tools', async () => {
+test('HTTP: initialize, then tools/list returns exactly the ten read tools and the twenty write tools', async () => {
   const handler = createMcpRouteHandler(deps());
 
   const initRes = await handler(post(KEY, initialize), ctx(KEY));
@@ -110,7 +112,7 @@ test('HTTP: initialize, then tools/list returns exactly the nine read tools and 
     annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean; idempotentHint?: boolean };
     inputSchema: { properties?: object };
   }> = list.result.tools;
-  assert.equal(tools.length, 27);
+  assert.equal(tools.length, 30);
   assert.deepEqual(tools.map(t => t.name).sort(), [...READ_TOOLS, ...Object.keys(WRITE_TOOLS)].sort());
   for (const tool of tools) {
     if (READ_TOOLS.includes(tool.name)) {

@@ -8,17 +8,22 @@ import { toCoachProfile } from '@/lib/ai/context-builders';
 import { MUSCLE_GROUPS_LIST } from '@/lib/constants';
 import { displayExerciseName } from '@/lib/exerciseDisplay';
 import { DEFAULT_LANGUAGE, isLanguage, type Language } from '@/i18n';
+import { exerciseSessions, planProgress, readCoachTarget } from '@/lib/nextTarget';
 import { parseRepRange } from '@/lib/repGoal';
 import { groupMarks } from '@/lib/setStructureGroups';
-import { lastPerformedSession } from '@/lib/workoutLogDoc';
+import { lastSessionOrDeload } from '@/lib/workoutLogDoc';
 import { withTimeout } from './limits';
 import { MAX_HEALTH_DAYS, isSafeDocId, type McpRepo, type McpWriteReads, type RawDoc, type RawList } from './repo.server';
-import { errorResult, jsonResult, type ToolResult } from './results';
+import { compactJsonResult, errorResult, jsonResult, type ToolResult } from './results';
 import { readScheduleItems } from './schedule';
+import { deloadSignal, weekRows } from './trainingSummary';
 import { WEEK_TIME_ZONE, addDays, berlinYmd, isRealYmd, isoWeekOf, weekRange } from './week';
 
-/** How far back get_current_workout looks for the last session of each exercise. */
+/** How far back get_current_workout and get_training_summary look for the sessions of each exercise. */
 const LAST_SESSION_WINDOW_DAYS = 180;
+
+/** A stalled exercise counts for the deload signal only when its last valid session is at most this old. */
+const STALL_FRESH_DAYS = 42;
 
 /** get_health with no `from`: this many days, ending on `to`. */
 const DEFAULT_HEALTH_DAYS = 30;
@@ -57,6 +62,9 @@ export const toolSchemas = {
   }),
   get_profile: z.object({}),
   get_current_workout: z.object({}),
+  get_training_summary: z.object({
+    weeks: z.number().int().min(1).max(26).default(6).describe('How many ISO weeks, the current one included, 1 to 26'),
+  }),
   get_week_status: z.object({
     week: z
       .string()
@@ -99,6 +107,13 @@ function equipmentOf(data: Record<string, unknown>) {
     dumbbellLoad: data.dumbbellLoad === 'perHand' || data.dumbbellLoad === 'total' ? data.dumbbellLoad : undefined,
   };
 }
+
+/** What the progression engine takes from a library exercise (null when it is gone from the library). */
+const progressFieldsOf = (lib: RawDoc | null) => ({
+  loadIncrementKg: num(lib?.data.loadIncrementKg),
+  progressionSince: str(lib?.data.progressionSince),
+  coachTarget: readCoachTarget(lib?.data.coachTarget),
+});
 
 const languageOf = (profile: Record<string, unknown> | null): Language =>
   isLanguage(profile?.language) ? profile.language : DEFAULT_LANGUAGE;
@@ -403,7 +418,10 @@ export function createReadTools(repo: ReadToolsRepo, now: () => Date = () => new
           const lib = library.get(exerciseId) ?? null;
           const status = statusOf(ex);
           const progressiveOverload = str(lib ? lib.data.progressiveOverload : ex.progressiveOverload);
-          const last = lastPerformedSession(past, exerciseId);
+          const last = lastSessionOrDeload(past, exerciseId);
+          const range = parseRepRange(progressiveOverload);
+          // From `past` only, so it stays the same while the sets of this session are logged.
+          const { nextTarget } = planProgress({ sessions: exerciseSessions(past, exerciseId), range, ...progressFieldsOf(lib) });
           return {
             exerciseId,
             ...names(str(ex.exerciseId), ex.name, language),
@@ -414,13 +432,15 @@ export function createReadTools(repo: ReadToolsRepo, now: () => Date = () => new
             // A planned exercise's sets are a copy of the last session, so they are left out.
             ...(status === 'performed' ? { sets: setsOut(ex.sets).map((s, n) => ({ setNumber: n + 1, ...s })) } : {}),
             exerciseSetup: str(lib ? lib.data.exerciseSetup : ex.exerciseSetup),
-            // The target: the rep range, and the sets of the last session that was lifted and was not a deload.
+            // The target: the rep range, and the sets of the last session that was lifted and was not a deload
+            // (the newest deload, marked as one, when there is no other).
             progressiveOverload,
-            repRange: parseRepRange(progressiveOverload),
+            repRange: range,
             ...(lib ? equipmentOf(lib.data) : {}),
             // Only present when false: the exercise is gone from the library.
             ...(lib ? {} : { inLibrary: false }),
-            lastSession: last ? { date: last.date, sets: setsOut(last.sets) } : null,
+            lastSession: last ? { date: last.date, sets: setsOut(last.sets), ...(last.isDeload ? { isDeload: true } : {}) } : null,
+            nextTarget,
           };
         });
 
@@ -438,6 +458,67 @@ export function createReadTools(repo: ReadToolsRepo, now: () => Date = () => new
             next: exercises.find(ex => ex.status === 'planned')?.exerciseId ?? null,
             exercises,
           },
+        });
+      }),
+
+    get_training_summary: ({ weeks }: Args<'get_training_summary'>) =>
+      safe('get_training_summary', 'Could not read the training summary. Try again later.', async () => {
+        const today = berlinYmd(now());
+        const windowStart = addDays(today, -LAST_SESSION_WINDOW_DAYS);
+        // On a Sunday, 26 weeks start one day before the window.
+        const firstMonday = weekRange(isoWeekOf(addDays(today, -7 * (weeks - 1))))?.monday ?? windowStart;
+        const from = firstMonday < windowStart ? firstMonday : windowStart;
+        const [logList, routines, exercises, profile] = await Promise.all([
+          repo.getLogsBetween(from, today, LAST_SESSION_WINDOW_DAYS + 2),
+          repo.listRoutines(),
+          repo.listExercises(),
+          repo.getProfile(),
+        ]);
+        const language = languageOf(profile);
+        const logs = logList.rows.map(row => ({ ...row.data, date: logDate(row) }));
+        const library = new Map(exercises.rows.map(row => [row.id, row]));
+
+        // An exercise of several routines appears once, where it comes first.
+        const inRoutines = new Map<string, Record<string, unknown>>();
+        for (const ex of routines.rows.flatMap(row => records(row.data.exercises))) {
+          const id = str(ex.id);
+          if (id && !inRoutines.has(id)) inRoutines.set(id, ex);
+        }
+
+        const rows = [...inRoutines].flatMap(([exerciseId, copy]) => {
+          const lib = library.get(exerciseId) ?? null;
+          const source = lib ? lib.data : copy;
+          const muscleGroup = str(source.muscleGroup) ?? '';
+          if (muscleGroup === 'Cardio' || muscleGroup === 'Other') return [];
+          const progressFields = progressFieldsOf(lib);
+          const { nextTarget, stalledSessions, stalled, lastValidSession } = planProgress({
+            sessions: exerciseSessions(logs, exerciseId),
+            range: parseRepRange(str(source.progressiveOverload)),
+            ...progressFields,
+          });
+          return [{
+            exerciseId,
+            ...names(exerciseId, source.name, language),
+            muscleGroup,
+            // Only present when false: the exercise is gone from the library.
+            ...(lib || exercises.truncated ? {} : { inLibrary: false }),
+            progressionSince: progressFields.progressionSince,
+            stalledSessions,
+            stalled,
+            nextTarget,
+            lastValidSession,
+          }];
+        });
+
+        const freshFrom = addDays(today, -STALL_FRESH_DAYS);
+        const stalledNow = rows.filter(ex => ex.stalled && ex.lastValidSession !== null && ex.lastValidSession.date >= freshFrom).length;
+        return compactJsonResult({
+          today,
+          weeks: weekRows(logs, today, weeks),
+          exercises: rows,
+          deload: deloadSignal(logs, today, stalledNow),
+          // Only present when true: more routines or exercises exist than one read returns.
+          ...(routines.truncated || exercises.truncated ? { truncated: true } : {}),
         });
       }),
 
@@ -600,6 +681,14 @@ const EQUIPMENT_NOTE =
 const GROUP_NOTE =
   'Supersets and trisets: exercises with the same `group` number are done together; groupIncomplete true marks a ' +
   'superset or triset that lacks a partner (a superset is exactly 2 exercises in a row, a triset exactly 3).';
+const TARGET_NOTE =
+  'nextTarget is the target of the next session, computed from the valid sessions (lifted, not a deload, not before ' +
+  'progressionSince) of the last 180 days: weight in kg (a list with one weight per set when they differ) and reps per ' +
+  'set, basedOn the session it comes from (isDeload true when only deloads exist). reason: add_rep (one more rep on the ' +
+  'weakest set), confirm_top (every set at the top of the range, repeat it once), increase (at the top twice: go up from ' +
+  'increaseFrom; weight null means no known step, so ask the owner), missing_sets (same weight, with the missing sets ' +
+  'filled in), mixed_weights (repeat as it was), no_range or no_session (no target). source "coach" is a target ' +
+  'set with set_coach_target, with its own reason: hold true means no weight and no reps. It ends when a newer session is logged.';
 const UTC_NOTE ='The window is cut on the server\'s UTC date, so it can be one day wider than the local view.';
 const OPEN_NOTE =
   'sessionOpen true marks a workout session that start_workout opened and finish_workout has not closed yet; it is absent otherwise.';
@@ -654,7 +743,8 @@ export function registerReadTools(server: McpServer, repo: ReadToolsRepo, now?: 
       title: 'Recent workout logs',
       description:
         `Workout logs of the last \`days\` days (default 14, max 90), newest first. Weights in kg. ` +
-        `${STATUS_NOTE} isDeload logs hold reduced weights and sets. coachNotes is the coach summary and ` +
+        `${STATUS_NOTE} isDeload marks a deload or a comeback session: a deload made in the app holds reduced weights and sets, ` +
+        `one marked with set_log_deload holds the sets as lifted. coachNotes is the coach summary and ` +
         `duration the length in whole minutes that finish_workout stored for that session, when there is one. ${OPEN_NOTE} ${UTC_NOTE} ${NAMES_NOTE}`,
       inputSchema: toolSchemas.get_recent_logs,
       annotations,
@@ -697,7 +787,8 @@ export function registerReadTools(server: McpServer, repo: ReadToolsRepo, now?: 
         `when the session runs past midnight. session is null when none is open. Each exercise is performed (with ` +
         `its logged sets, numbered from 1) or planned (no set logged yet). next is the id of the first planned ` +
         `exercise. elapsedMin is the whole minutes since start_workout (null when unknown). The target of an exercise is its rep range (progressiveOverload, repRange) and lastSession: the ` +
-        `sets of the last session where it was lifted, not a deload, in the last 180 days (null when none). A ` +
+        `sets of the last session where it was lifted, not a deload, in the last 180 days; when only deload sessions exist, ` +
+        `the newest of them with isDeload true (null when none). ${TARGET_NOTE} It does not change while the sets of this session are logged. A ` +
         `routine stores no set count; use the count of lastSession. Weights in kg. Log each set with log_set and ` +
         `close the session with finish_workout. ` +
         `Edit the open session with add_workout_exercise, remove_workout_exercise, replace_workout_exercise, ` +
@@ -706,6 +797,25 @@ export function registerReadTools(server: McpServer, repo: ReadToolsRepo, now?: 
       annotations,
     },
     withTimeout(tools.get_current_workout),
+  );
+
+  server.registerTool(
+    'get_training_summary',
+    {
+      title: 'Training summary',
+      description:
+        `The state of the training, as compact JSON. exercises: each exercise of the current routines once (Cardio and ` +
+        `Other left out) with nextTarget, stalledSessions (sessions in a row with no more total reps at the same weight), ` +
+        `stalled (3 or more) and lastValidSession. ${TARGET_NOTE} weeks: the last \`weeks\` ISO weeks in Europe/Berlin ` +
+        `(default 6, max 26), oldest first and the current one included, with sessions, deloadSessions (part of sessions) ` +
+        `and hardSets, the direct sets of 5 to 30 reps per muscle group outside deloads. deload: suggested, its reasons ` +
+        `(stalled_exercises = 3 or more stalled exercises trained in the last 42 days, weeks_without_deload = 6 or more ` +
+        `weeks) and weeksSinceDeload, the full weeks since the last week with a deload or with no session. An open session ` +
+        `counts with the sets logged so far; use get_current_workout during a workout. ${NAMES_NOTE}`,
+      inputSchema: toolSchemas.get_training_summary,
+      annotations,
+    },
+    withTimeout(tools.get_training_summary),
   );
 
   server.registerTool(
