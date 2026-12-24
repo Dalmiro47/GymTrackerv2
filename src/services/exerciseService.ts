@@ -3,9 +3,10 @@ import { db } from '@/lib/firebaseConfig';
 import type { Exercise, ExerciseData } from '@/types';
 import { 
   collection, 
-  getDocs, 
+  // Not `getDocs`: with no connection that one RESOLVES with an empty snapshot,
+  // and the seeding below would take that for an empty library. This one rejects.
+  getDocsFromServer,
   doc, 
-  deleteDoc, 
   writeBatch, 
   setDoc,
   query,
@@ -15,7 +16,7 @@ import {
   updateDoc,
   arrayRemove,
 } from 'firebase/firestore';
-import { deleteAllPerformanceEntriesForExercise } from './trainingLogService';
+import { perfCacheKey } from './trainingLogService';
 import { stripUndefinedDeep } from '@/lib/sanitize';
 import { buildExerciseDocId } from '@/lib/ids';
 import { buildExerciseDoc } from '@/lib/exerciseDoc';
@@ -63,7 +64,7 @@ export async function ensureExercisesSeeded(
     const storedTombstones: string[] = profile.deletedDefaultIds ?? [];
 
     const existingIds = new Set<string>();
-    const existingSnap = await getDocs(exercisesCol);
+    const existingSnap = await getDocsFromServer(exercisesCol);
     existingSnap.forEach(d => existingIds.add(d.id));
 
     // An EMPTY library is a fresh start, whatever the profile doc says: a new
@@ -156,7 +157,7 @@ export const getExercises = async (userId: string): Promise<Exercise[]> => {
     try {
       const userExercisesColRef = collection(db, getUserExercisesCollectionPath(userId));
       const q = query(userExercisesColRef, orderBy('name'));
-      const querySnapshot = await getDocs(q);
+      const querySnapshot = await getDocsFromServer(q);
       const exercises: Exercise[] = [];
       querySnapshot.forEach((doc) => {
         exercises.push({ id: doc.id, ...(doc.data() as ExerciseData) });
@@ -193,24 +194,20 @@ export const deleteExercise = async (userId: string, exerciseId: string): Promis
   if (!userId) throw new Error("User ID is required to delete an exercise.");
   if (!exerciseId) throw new Error("Exercise ID is required to delete an exercise.");
   
-  const exerciseDocRef = doc(db, getUserExercisesCollectionPath(userId), exerciseId);
-  await deleteDoc(exerciseDocRef);
-  invalidateCache(exercisesCacheKey(userId));
-  await deleteAllPerformanceEntriesForExercise(userId, exerciseId);
-
-  const isDefault = defaultExercises.some(ex => ex.id === exerciseId);
-  if (isDefault) {
-    const profileRef = doc(db, 'users', userId, 'profile', 'profile');
-    try {
-      await setDoc(
-        profileRef,
-        { deletedDefaultIds: arrayUnion(exerciseId) },
-        { merge: true }
-      );
-    } catch (error: any) {
-      console.error(`Failed to tombstone deleted default exercise ${exerciseId}:`, error);
-    }
+  // One batch: a default deleted without its tombstone would be seeded again.
+  const batch = writeBatch(db);
+  batch.delete(doc(db, getUserExercisesCollectionPath(userId), exerciseId));
+  batch.delete(doc(db, 'users', userId, 'performanceEntries', exerciseId));
+  if (defaultExercises.some(ex => ex.id === exerciseId)) {
+    batch.set(
+      doc(db, 'users', userId, 'profile', 'profile'),
+      { deletedDefaultIds: arrayUnion(exerciseId) },
+      { merge: true }
+    );
   }
+  await batch.commit();
+  invalidateCache(exercisesCacheKey(userId));
+  invalidateCache(perfCacheKey(userId, exerciseId));
 };
 
 type HiddenDefault = { id: string; name: string; muscleGroup: string };

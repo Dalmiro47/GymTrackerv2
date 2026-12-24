@@ -3,14 +3,13 @@
  * @fileOverview Service functions for interacting with Firestore for training logs.
  * - saveWorkoutLog: Saves or updates the workout log for a specific date.
  * - getWorkoutLog: Fetches the workout log for a specific date.
- * - deleteWorkoutLog: Deletes the workout log for a specific date.
+ * - deleteWorkoutLog: Deletes the workout log for a specific date and takes what it stamped off the performance entries.
  * - saveExercisePerformanceEntry / saveExercisePerformanceEntries: Save/update the performance snapshot (last session & PR) per exercise.
  * - recheckPersonalRecord: Manual, user-triggered PR audit for one exercise (rescans every log; can lower or clear the PR).
  * - getLastLoggedPerformance: Retrieves the performance snapshot for an exercise.
  * - getLastNonDeloadPerformance: Performance snapshot with last-session sets sourced from the most recent non-deload log.
  * - getMonthLogFlags: Logged/deload day strings for a month (calendar underlines).
- * - deleteAllPerformanceEntriesForExercise: Deletes the performance entry for a specific exercise.
- * - updatePerformanceEntryOnLogDelete: Updates an exercise's performance entry (PR, last sets) if sourced from a deleted log, attempting to fall back to the next newest log. Deletes entry if it becomes empty.
+ * - revertPerformanceEntries: Takes what one log stamped (PR, last sets) off the performance entries, from the other logs.
  */
 import { db } from '@/lib/firebaseConfig';
 import type { WorkoutLog, LoggedSet, ExercisePerformanceEntry, PerformanceSet, PerformedSession } from '@/types';
@@ -18,10 +17,11 @@ import {
   doc,
   setDoc,
   getDoc,
-  deleteDoc as deleteFirestoreDoc,
   Timestamp,
   collection,
-  getDocs,
+  // Not `getDocs`: with no connection that one RESOLVES with an empty snapshot, which
+  // reads as "no logs" (and gets cached, or written back). This one rejects.
+  getDocsFromServer,
   query,
   where,
   orderBy,
@@ -31,7 +31,7 @@ import {
 } from 'firebase/firestore';
 import { parseISO, startOfMonth, endOfMonth, format as fmt } from 'date-fns';
 import { stripUndefinedDeep } from '@/lib/sanitize';
-import { bestPRFromLogs, needsPRRescan, planPerformanceEntry } from '@/lib/performanceEntryPlan';
+import { bestPRFromLogs, needsEntryRevert, needsPRRescan, planEntryRevert, planPerformanceEntry, type PerformanceEntryPlan } from '@/lib/performanceEntryPlan';
 import { buildWorkoutLogDoc } from '@/lib/workoutLogDoc';
 import { cachedFetch, invalidateCache } from '@/lib/sessionCache';
 
@@ -42,7 +42,7 @@ const getUserPerformanceEntriesCollectionPath = (userId: string) => `users/${use
 // them) shares this prefix, so one prefix invalidation on any log write keeps
 // them all consistent.
 const logsCachePrefix = (userId: string) => `wl:${userId}`;
-const perfCacheKey = (userId: string, exerciseId: string) => `${logsCachePrefix(userId)}:perf:${exerciseId}`;
+export const perfCacheKey = (userId: string, exerciseId: string) => `${logsCachePrefix(userId)}:perf:${exerciseId}`;
 
 export const saveWorkoutLog = async (userId: string, date: string, workoutLogPayload: WorkoutLog): Promise<void> => {
   if (!userId) throw new Error("User ID is required.");
@@ -99,13 +99,21 @@ export const getWorkoutLog = async (userId: string, date: string): Promise<Worko
 };
 
 
-export const deleteWorkoutLog = async (userId: string, date: string): Promise<void> => {
+/**
+ * Deletes a day's log and takes what it stamped off the performance entries of
+ * `exerciseIds`, in ONE batch: a failure leaves both the log and the entries as they were.
+ */
+export const deleteWorkoutLog = async (userId: string, date: string, exerciseIds: string[]): Promise<void> => {
   if (!userId) throw new Error("User ID is required.");
   if (!date) throw new Error("Date is required to delete a workout log.");
 
   const logDocRef = doc(db, getUserWorkoutLogsCollectionPath(userId), date);
   try {
-    await deleteFirestoreDoc(logDocRef);
+    const reverts = await planReverts(userId, exerciseIds, date);
+    const batch = writeBatch(db);
+    batch.delete(logDocRef);
+    reverts.forEach(({ ref, payload }) => batch.set(ref, payload, { merge: true }));
+    await batch.commit();
     invalidateCache(logsCachePrefix(userId));
   } catch (error: any) {
     console.error(`[SERVICE] Error deleting workout log for ${date}, user ${userId}:`, error);
@@ -136,7 +144,7 @@ export const getMonthLogFlags = async (
         where('date', '<=', end),
         orderBy('date', 'asc')
       );
-      const snap = await getDocs(q);
+      const snap = await getDocsFromServer(q);
 
       const logged: string[] = [];
       const deload: string[] = [];
@@ -180,7 +188,7 @@ export const getDeloadCountSince = async (
         where('date', '>=', start),
         orderBy('date', 'asc')
       );
-      const snap = await getDocs(q);
+      const snap = await getDocsFromServer(q);
 
       let count = 0;
       snap.forEach(docSnap => {
@@ -216,7 +224,7 @@ export const getLogsSince = async (
         where('date', '>=', start),
         orderBy('date', 'asc')
       );
-      const snap = await getDocs(q);
+      const snap = await getDocsFromServer(q);
       return snap.docs.map(docSnap => docSnap.data() as WorkoutLog);
     } catch (e) {
       console.error('[SERVICE] getLogsSince error:', e);
@@ -247,7 +255,7 @@ const recomputePRFromLogs = async (
   opts: { skipDeload?: boolean } = { skipDeload: true }
 ): Promise<PersonalRecordValue> => {
   const logsCol = collection(db, getUserWorkoutLogsCollectionPath(userId));
-  const snap = await getDocs(query(logsCol, where("exerciseIds", "array-contains", exerciseId)));
+  const snap = await getDocsFromServer(query(logsCol, where("exerciseIds", "array-contains", exerciseId)));
   // The scan rule (planned exercises never count; no flag means performed) is shared with the MCP.
   return bestPRFromLogs(
     snap.docs.map(docSnap => ({ id: docSnap.id, data: docSnap.data() })),
@@ -258,18 +266,86 @@ const recomputePRFromLogs = async (
   );
 };
 
+/** The merge payload of a planned entry. `deleteField()` is added after sanitizing, so stripUndefinedDeep doesn't clone the sentinel. */
+const entryPayload = ({ fields, clearPR }: PerformanceEntryPlan) =>
+  clearPR
+    ? { ...stripUndefinedDeep(fields), personalRecord: deleteField() }
+    : stripUndefinedDeep(fields);
+
+/** The PR an entry holds once `plan` is written. */
+const plannedPR = (existing: ExercisePerformanceEntry | null, { fields, clearPR }: PerformanceEntryPlan): PersonalRecordValue =>
+  clearPR ? null : (fields.personalRecord ?? existing?.personalRecord ?? null);
+
+/** Plans the revert of every entry the log of `logDate` stamped; the others are left out. */
+const planReverts = async (
+  userId: string,
+  exerciseIds: string[],
+  logDate: string,
+  opts: { keepIfNoOther?: boolean } = {}
+) => {
+  const planned = await Promise.all(
+    Array.from(new Set(exerciseIds)).map(async (exerciseId) => {
+      const ref = doc(db, getUserPerformanceEntriesCollectionPath(userId), exerciseId);
+      const snap = await getDoc(ref);
+      const existing = snap.exists() ? (snap.data() as ExercisePerformanceEntry) : null;
+      if (!needsEntryRevert(existing, logDate, logDateToMs(logDate))) return [];
+
+      const logsCol = collection(db, getUserWorkoutLogsCollectionPath(userId));
+      const logsSnap = await getDocsFromServer(query(logsCol, where("exerciseIds", "array-contains", exerciseId)));
+      const plan = planEntryRevert({
+        existing,
+        logs: logsSnap.docs.map(docSnap => ({ id: docSnap.id, data: docSnap.data() })),
+        exerciseId,
+        logDate,
+        logDateToMs,
+        ...opts,
+      });
+      return [{ exerciseId, ref, payload: entryPayload(plan), personalRecord: plannedPR(existing, plan) }];
+    })
+  );
+  return planned.flat();
+};
+
+/**
+ * Takes what the log of `logDate` stamped off the performance entries, for a saved
+ * session that is now a deload: a deload never backs a last performance or a PR.
+ * An entry with no other lifted session stays as stored (same rule as the MCP's
+ * set_log_deload). Returns the PR of every entry it changed.
+ */
+export const revertPerformanceEntries = async (
+  userId: string,
+  exerciseIds: string[],
+  logDate: string
+): Promise<Map<string, PersonalRecordValue>> => {
+  if (!userId) throw new Error("User ID is required.");
+  try {
+    const reverts = await planReverts(userId, exerciseIds, logDate, { keepIfNoOther: true });
+    if (reverts.length > 0) {
+      const batch = writeBatch(db);
+      reverts.forEach(({ ref, payload }) => batch.set(ref, payload, { merge: true }));
+      await batch.commit();
+      reverts.forEach(({ exerciseId }) => invalidateCache(perfCacheKey(userId, exerciseId)));
+    }
+    return new Map(reverts.map(({ exerciseId, personalRecord }) => [exerciseId, personalRecord]));
+  } catch (error: any) {
+    console.error(`[SERVICE] revertPerformanceEntries failed for ${logDate}:`, error);
+    throw new Error(`Failed to update performance entries. ${error.message}`);
+  }
+};
+
 /**
  * Saves/updates performance snapshots for several exercises at once:
  * existing entries are read in parallel, then all writes go out in a single batch.
+ * Returns the PR each entry holds afterwards, which can be LOWER than before.
  */
 export const saveExercisePerformanceEntries = async (
   userId: string,
   entries: PerformanceEntryInput[],
   logDate: string
-): Promise<void> => {
+): Promise<Map<string, PersonalRecordValue>> => {
   if (!userId) throw new Error("User ID is required.");
   if (!logDate) throw new Error("Log date is required for PR tracking.");
-  if (entries.length === 0) return;
+  if (entries.length === 0) return new Map();
 
   const achievedAtMs = Timestamp.fromDate(parseISO(logDate)).toMillis();
 
@@ -286,19 +362,14 @@ export const saveExercisePerformanceEntries = async (
         const prFromOtherLogs = needsPRRescan(existing, sets, logDate)
           ? await recomputePRFromLogs(userId, exerciseId, logDate)
           : null;
-        const { fields: updatePayload, clearPR } = planPerformanceEntry({
+        const plan = planPerformanceEntry({
           existing,
           sets,
           logDate,
           achievedAtMs,
           prFromOtherLogs,
         });
-        // deleteField() is added after sanitizing so stripUndefinedDeep doesn't
-        // clone the sentinel into a plain object.
-        const payload = clearPR
-          ? { ...stripUndefinedDeep(updatePayload), personalRecord: deleteField() }
-          : stripUndefinedDeep(updatePayload);
-        return { ref, payload };
+        return { exerciseId, ref, payload: entryPayload(plan), personalRecord: plannedPR(existing, plan) };
       })
     );
 
@@ -306,6 +377,7 @@ export const saveExercisePerformanceEntries = async (
     prepared.forEach(({ ref, payload }) => batch.set(ref, payload, { merge: true }));
     await batch.commit();
     entries.forEach(({ exerciseId }) => invalidateCache(perfCacheKey(userId, exerciseId)));
+    return new Map(prepared.map(({ exerciseId, personalRecord }) => [exerciseId, personalRecord]));
   } catch (error: any) {
     console.error(`[SERVICE] saveExercisePerformanceEntries: Error saving performance entries:`, error);
     throw new Error(`Failed to save performance entries. ${error.message}`);
@@ -410,7 +482,7 @@ export const getLastLoggedPerformance = async (userId: string, exerciseId: strin
     return null;
   } catch (error: any) {
     console.error(`[SERVICE] Error getLastLoggedPerformance for exerciseId=${exerciseId}:`, error);
-    return null; 
+    throw error; // a failure must never read as "no PR, never performed"
   }
 };
 
@@ -461,15 +533,24 @@ const performedSessionsForExercise = (
     return [{ date: log.date, sets: ex.sets ?? [] }];
   });
 
-export const getLastNonDeloadPerformance = async (userId: string, exerciseId: string): Promise<ExercisePerformanceEntry | null> => {
+/**
+ * The PR of an exercise plus the sets to pre-fill it with on the day `beforeDate`
+ * ("YYYY-MM-DD"): those of the newest non-deload log BEFORE that day that holds at
+ * least one set of it, so back-filling an older day never copies a later session.
+ */
+export const getLastNonDeloadPerformance = async (
+  userId: string,
+  exerciseId: string,
+  beforeDate: string
+): Promise<ExercisePerformanceEntry | null> => {
     if (!userId || !exerciseId) return null;
 
-    return cachedFetch(perfCacheKey(userId, exerciseId), async () => {
-    try {
+    return cachedFetch(`${perfCacheKey(userId, exerciseId)}:${beforeDate}`, async () => {
         const logsColRef = collection(db, getUserWorkoutLogsCollectionPath(userId));
         const q = query(
             logsColRef,
             where("exerciseIds", "array-contains", exerciseId),
+            where("date", "<", beforeDate),
             orderBy("date", "desc"),
             limit(10) // Fetch a few recent logs to find a non-deload one
         );
@@ -479,25 +560,28 @@ export const getLastNonDeloadPerformance = async (userId: string, exerciseId: st
         // issue them together instead of back to back.
         const [overallPerformanceEntry, logsSnap] = await Promise.all([
             getLastLoggedPerformance(userId, exerciseId),
-            getDocs(q),
+            getDocsFromServer(q),
         ]);
         const recentLogs = logsSnap.docs.map(doc => doc.data() as WorkoutLog);
-        const lastNonDeloadLogDoc = logsSnap.docs.find(doc => doc.data()?.isDeload !== true);
 
         let lastSets: PerformanceSet[] = [];
         let lastDate: number | null = null;
 
-        if (lastNonDeloadLogDoc) {
-            const logData = lastNonDeloadLogDoc.data() as WorkoutLog;
-            const exerciseInLog = logData.exercises.find(e => e.exerciseId === exerciseId);
-            if (exerciseInLog) {
-                lastSets = exerciseInLog.sets;
-                lastDate = Timestamp.fromDate(parseISO(logData.date)).toMillis();
-            }
-        } else if (overallPerformanceEntry?.lastPerformedSets) {
+        // A log saved with only blank sets holds `sets: []`: skip it, or it hides the session before it.
+        for (const log of recentLogs) {
+            if (log.isDeload === true) continue;
+            const sets = log.exercises?.find(e => e.exerciseId === exerciseId)?.sets ?? [];
+            if (sets.length === 0) continue;
+            lastSets = sets;
+            lastDate = logDateToMs(log.date);
+            break;
+        }
+
+        const entryDate = overallPerformanceEntry?.lastPerformedDate ?? null;
+        if (lastSets.length === 0 && entryDate !== null && entryDate < logDateToMs(beforeDate)) {
             // Fallback to the overall last performance if no specific non-deload log is found
-            lastSets = overallPerformanceEntry.lastPerformedSets;
-            lastDate = overallPerformanceEntry.lastPerformedDate;
+            lastSets = overallPerformanceEntry?.lastPerformedSets ?? [];
+            lastDate = entryDate;
         }
 
         // If neither source gives us anything, return null
@@ -513,121 +597,5 @@ export const getLastNonDeloadPerformance = async (userId: string, exerciseId: st
             lastWeightStepKg: computeLastWeightStep(recentLogs, exerciseId),
             recentSessions: performedSessionsForExercise(recentLogs, exerciseId),
         };
-
-    } catch (e) {
-        console.error("Error fetching non-deload performance; falling back to overall last performance.", e);
-        // Fallback to the simplest fetch in case of query errors
-        return await getLastLoggedPerformance(userId, exerciseId);
-    }
     });
-};
-
-
-export const deleteAllPerformanceEntriesForExercise = async (userId: string, exerciseId: string): Promise<void> => {
-    if (!userId) throw new Error("User ID is required.");
-    if (!exerciseId) throw new Error("Exercise ID is required.");
-    const performanceEntryDocRef = doc(db, getUserPerformanceEntriesCollectionPath(userId), exerciseId);
-    try {
-        await deleteFirestoreDoc(performanceEntryDocRef);
-        invalidateCache(perfCacheKey(userId, exerciseId));
-    } catch (error: any) {
-        console.error(`Error deleting performance entry for exercise ${exerciseId}:`, error);
-    }
-};
-
-export const updatePerformanceEntryOnLogDelete = async (
-  userId: string,
-  exerciseId: string,
-  deletedLogId: string
-): Promise<void> => {
-  if (!userId || !exerciseId || !deletedLogId) {
-    console.error("[SERVICE] updatePerformanceEntryOnLogDelete: Missing parameters.");
-    throw new Error("Missing parameters in updatePerformanceEntryOnLogDelete");
-  }
-  const perfRef = doc(db, getUserPerformanceEntriesCollectionPath(userId), exerciseId);
-  const perfSnap = await getDoc(perfRef);
-
-  if (!perfSnap.exists()) {
-    return;
-  }
-
-  // Every branch below rewrites or deletes the entry — drop the cached
-  // snapshot after whichever one runs (finally covers all exit points).
-  try {
-  const logsCol = collection(db, getUserWorkoutLogsCollectionPath(userId));
-  // Only the next most recent log is needed — bound the read instead of
-  // fetching every log that ever contained this exercise.
-  const logsQuery = query(
-    logsCol,
-    where("exerciseIds", "array-contains", exerciseId),
-    orderBy("date", "desc"),
-    limit(10)
-  );
-
-  const logsSnap = await getDocs(logsQuery);
-  let fallbackLogDoc: typeof logsSnap.docs[0] | undefined;
-
-  // Find the next most recent log that isn't the one being deleted
-  for (const doc of logsSnap.docs) {
-    if (doc.id !== deletedLogId) { 
-        fallbackLogDoc = doc;
-        break;
-    }
-  }
-
-  // If no other logs exist for this exercise, delete the performance entry
-  if (!fallbackLogDoc) { 
-    await deleteFirestoreDoc(perfRef);
-    return;
-  }
-
-  const fallbackLogData = fallbackLogDoc.data() as WorkoutLog;
-  const exerciseInFallbackLog = fallbackLogData.exercises.find(e => e.exerciseId === exerciseId);
-
-  // If the fallback log doesn't actually contain the exercise or its sets are empty, delete
-  if (!exerciseInFallbackLog || exerciseInFallbackLog.sets.length === 0 || exerciseInFallbackLog.sets.every(s => (s.reps ?? 0) === 0 && (s.weight ?? 0) === 0)) {
-    await deleteFirestoreDoc(perfRef);
-    return;
-  }
-  
-  // Only recompute the PR when the deleted log was its source — otherwise the
-  // existing PR (possibly from an older log) must survive untouched. When it
-  // was the source, scan ALL remaining logs, not just the most recent one.
-  const existingEntry = perfSnap.data() as ExercisePerformanceEntry;
-  const personalRecord: PersonalRecordValue =
-    existingEntry.personalRecord?.logId === deletedLogId
-      ? await recomputePRFromLogs(userId, exerciseId, deletedLogId)
-      : (existingEntry.personalRecord ?? null);
-
-  const newEntryDataToSet: ExercisePerformanceEntry = {
-    lastPerformedDate: Timestamp.fromDate(parseISO(fallbackLogData.id)).toMillis(),
-    lastPerformedSets: exerciseInFallbackLog.sets.map(s => ({
-      id: s.id,
-      reps: Number(s.reps ?? 0),
-      weight: Number(s.weight ?? 0),
-    })),
-    personalRecord,
-  };
-  
-  const isFallbackEntryEmpty = !newEntryDataToSet.personalRecord && 
-                                (!newEntryDataToSet.lastPerformedDate || newEntryDataToSet.lastPerformedSets.length === 0);
-
-  if (isFallbackEntryEmpty) {
-      await deleteFirestoreDoc(perfRef);
-  } else {
-    const finalData = {...newEntryDataToSet};
-    if (finalData.personalRecord === null) {
-      delete (finalData as any).personalRecord;
-      await setDoc(perfRef, {
-          lastPerformedDate: finalData.lastPerformedDate,
-          lastPerformedSets: finalData.lastPerformedSets,
-          personalRecord: deleteField() 
-      });
-    } else {
-        await setDoc(perfRef, finalData);
-    }
-  }
-  } finally {
-    invalidateCache(perfCacheKey(userId, exerciseId));
-  }
 };
