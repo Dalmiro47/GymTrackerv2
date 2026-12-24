@@ -4,7 +4,7 @@ import type { Routine, RoutineData, RoutineExercise } from '@/types';
 import {
   collection,
   addDoc, 
-  getDocs,
+  getDocsFromServer, // rejects with no connection; `getDocs` resolves empty, which would be cached as "no routines"
   doc,
   updateDoc,
   deleteDoc,
@@ -33,7 +33,7 @@ export const addRoutine = async (userId: string, routineData: Omit<RoutineData, 
     const userRoutinesColRef = collection(db, getUserRoutinesCollectionPath(userId));
     
     // Determine the order for the new routine
-    const routinesSnapshot = await getDocs(query(userRoutinesColRef, orderBy("order", "desc"), limit(1)));
+    const routinesSnapshot = await getDocsFromServer(query(userRoutinesColRef, orderBy("order", "desc"), limit(1)));
     let newOrder = 0;
     if (!routinesSnapshot.empty) {
       const lastRoutine = routinesSnapshot.docs[0].data() as Routine;
@@ -86,7 +86,7 @@ export const getRoutines = async (userId: string): Promise<Routine[]> => {
       const userRoutinesColRef = collection(db, getUserRoutinesCollectionPath(userId));
       // Query to order routines by the 'order' field
       const q = query(userRoutinesColRef, orderBy("order", "asc"));
-      const querySnapshot = await getDocs(q);
+      const querySnapshot = await getDocsFromServer(q);
       const routines: Routine[] = [];
       querySnapshot.forEach((doc) => {
         routines.push({ id: doc.id, ...(doc.data() as RoutineData) });

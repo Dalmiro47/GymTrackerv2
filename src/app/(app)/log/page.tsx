@@ -106,6 +106,8 @@ function TrainingLogPageContent() {
     setSelectedDate,
     currentLog,
     isLoadingLog,
+    loadFailed,
+    reloadLog,
     isSavingLog,
     isDeletingLog,
     isDirty,
@@ -130,7 +132,7 @@ function TrainingLogPageContent() {
     updateExerciseSetStructureOverride,
     recheckExercisePR,
     isDeload,
-    setIsDeload,
+    toggleDeload,
     displayedMonth,
     setDisplayedMonth,
   } = useTrainingLog(initialDate);
@@ -217,8 +219,7 @@ function TrainingLogPageContent() {
     const newIndex = currentLog.exercises.findIndex(ex => ex.id === String(over.id));
     if (oldIndex < 0 || newIndex < 0) return;
 
-    const reordered = arrayMove(currentLog.exercises, oldIndex, newIndex);
-    reorderExercisesInLog(reordered);
+    reorderExercisesInLog(arrayMove(currentLog.exercises.map(ex => ex.id), oldIndex, newIndex));
   });
 
   const handleOverallNotesChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
@@ -228,6 +229,7 @@ function TrainingLogPageContent() {
   // Same guard the date popover has always used: a date change discards the
   // in-progress log, so it must go through the unsaved-changes confirm.
   const handleDateChange = (date: Date | undefined) => {
+    if (isSavingLog || isDeletingLog) return; // the running write still belongs to this day
     if (date && confirmDiscardUnsavedChanges()) {
       setSelectedDate(date);
     }
@@ -358,7 +360,7 @@ function TrainingLogPageContent() {
     [availableRoutines, currentLog?.routineId]
   );
 
-  const controlsDisabled = isLoadingRoutines || isLoadingLog || isSavingLog || isDeletingLog;
+  const controlsDisabled = isLoadingRoutines || isLoadingLog || loadFailed || isSavingLog || isDeletingLog;
   const hasExercises = (currentLog?.exercises.length ?? 0) > 0;
   // A routine is "in play" only while its exercises are on screen — that is when the
   // inline "Add exercise here" dividers exist to replace the rail button.
@@ -426,7 +428,7 @@ function TrainingLogPageContent() {
         {!routineInPlay && (
           <Button
             onClick={() => handleOpenAddDialog(currentLog?.exercises.length ?? 0)}
-            disabled={isLoadingLog || isSavingLog || isDeletingLog}
+            disabled={isLoadingLog || loadFailed || isSavingLog || isDeletingLog}
             className="h-10 shrink-0 gap-2 rounded-full px-3.5 text-[14px]"
           >
             <Plus className="h-4 w-4" />
@@ -439,7 +441,7 @@ function TrainingLogPageContent() {
             variant="outline"
             size="icon"
             aria-pressed={isDeload}
-            onClick={() => setIsDeload(!isDeload)}
+            onClick={toggleDeload}
             disabled={isLoadingLog || isSavingLog || isDeletingLog}
             title={t('log.deload')}
             aria-label={t('log.deload')}
@@ -470,6 +472,14 @@ function TrainingLogPageContent() {
           <div className="flex items-center justify-center py-16">
             <Loader2 className="h-8 w-8 animate-spin text-primary" />
             <p className="ml-3 text-[15px] text-muted-foreground">{t('log.loadingLog')}</p>
+          </div>
+        ) : loadFailed ? (
+          <div className="surface flex flex-col items-center gap-1 px-4 py-12 text-center">
+            <p className="font-headline text-[22px] font-semibold leading-none">{t('log.loadFailed')}</p>
+            <p className="text-[13px] text-muted-foreground">{t('log.loadFailedHint')}</p>
+            <Button variant="outline" onClick={reloadLog} className="mt-3 h-10 rounded-full px-5 text-[14px]">
+              {t('common.retry')}
+            </Button>
           </div>
         ) : currentLog && currentLog.exercises.length > 0 ? (
           <>
@@ -514,7 +524,7 @@ function TrainingLogPageContent() {
               value={currentLog?.notes || ''}
               onChange={handleOverallNotesChange}
               rows={3}
-              disabled={isLoadingLog || isSavingLog || isDeletingLog}
+              disabled={isLoadingLog || loadFailed || isSavingLog || isDeletingLog}
             />
           )}
         </div>
@@ -701,7 +711,7 @@ function TrainingLogPageContent() {
 
           <Button
             onClick={handleSavePressed}
-            disabled={isSavingLog || isLoadingLog || isDeletingLog}
+            disabled={isSavingLog || isLoadingLog || loadFailed || isDeletingLog}
             className="h-11 shrink-0 gap-2 rounded-full px-5 text-[15px] font-semibold"
           >
             {isSavingLog ? <Loader2 className="h-5 w-5 animate-spin" /> : <Save className="h-5 w-5" />}

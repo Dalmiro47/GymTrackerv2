@@ -4,6 +4,13 @@ Newest first. Dates carry only the precision that was recorded. Rules live in AG
 
 `REVIEW.md`, cited below, is the 2026-06-11 code review, removed from the tree and kept in git history (added in commit `aadc5dc`).
 
+## 2026-12-24: Training Log: deload rules as in the MCP, and saves without a connection
+
+- **Decision:** (A) the app follows the MCP's deload rules: the Deload toggle cannot be turned off once a log holds `deloadParams`; saving a normal day as a deload reverts the performance entries it stamped (`planEntryRevert` with `keepIfNoOther`); deleting a log uses the same revert, in one batch with the delete. In Deload mode each planned card has a "Done" button. (B) a day that fails to load is an error state with Retry, never an empty day. (C) a save or delete stops waiting after 10 s (1.5 s when the browser says it is offline), says it is pending and finishes when the signal returns.
+- **Why:** the reduced sets replace the original ones, so turning Deload off stored them as a normal session. The cards are read-only in Deload mode, so a routine lifted as a deload was always saved as a plan. An empty day after a failed load let a save overwrite, or delete, the stored log.
+- **Rejected:** refusing to add an exercise when its last session cannot be read (it is added with blank sets and a message, so a workout can still be logged).
+- **Known limits:** a pending write lives in memory, so it is lost when the app closes before the signal returns.
+
 ## 2026-12-23: MCP deload mark, progression engine and coach targets
 
 - **Decision:** three additions to the MCP, no app UI. (A) `set_log_deload` marks or unmarks one stored log: `isDeload` and `deloadApplied` together, never `deloadParams`, in one batch with the performance entries it had stamped. A mark restores each entry from the other non-deload logs, or leaves it when there is none; an unmark plans it again with `planEntryReplan`. PR rescans skip deload logs everywhere (`recomputePRFromLogs` in the app too), and an app save no longer adds `deloadParams` to a log that is already applied. With only deload sessions, `lastSession` and `repeat_last` use the newest one. (B) `src/lib/nextTarget.ts` computes `nextTarget` and the stall count by fixed rules (top of the range twice in a row, then up by `loadIncrementKg`, nearest 0.5 kg, halves up); `get_current_workout` returns it per exercise, and the new `get_training_summary` returns it for every routine exercise with the weeks and a deload signal. (C) `progressionSince` on `update_exercise`, and `set_coach_target`, whose stored target replaces the engine's until a newer performed log exists.

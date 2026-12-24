@@ -722,17 +722,17 @@ export function LoggedExerciseCard({
                   disabled={isSavingParentLog}
                 />
               </div>
-              {canRepeatLast && !isReadOnly && (
+              {canRepeatLast && (
                 <Button
                   variant="outline"
                   size="sm"
                   onClick={onMarkDone}
                   disabled={isSavingParentLog}
-                  aria-label={t('card.sameAsLastFor', { name: shown.name })}
+                  aria-label={t(isReadOnly ? 'card.deloadDoneFor' : 'card.sameAsLastFor', { name: shown.name })}
                   className="h-9 shrink-0 rounded-full border-primary/30 bg-primary/10 px-3.5 text-[13px] font-medium text-primary hover:bg-primary/20 hover:text-primary"
                 >
                   <History className="h-4 w-4" />
-                  {t('card.sameAsLast')}
+                  {t(isReadOnly ? 'card.deloadDone' : 'card.sameAsLast')}
                 </Button>
               )}
             </div>

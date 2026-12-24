@@ -2,7 +2,7 @@
 
 "use client";
 
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import type { WorkoutLog, LoggedExercise, LoggedSet, Routine, Exercise, ExercisePerformanceEntry, PersonalRecord, SetStructure, WarmupConfig } from '@/types';
 import { useAuth } from '@/contexts/AuthContext';
 import {
@@ -10,10 +10,10 @@ import {
   saveWorkoutLog as saveLogService,
   deleteWorkoutLog as deleteLogService,
   getMonthLogFlags,
-  updatePerformanceEntryOnLogDelete,
   getLastNonDeloadPerformance,
   getLastLoggedPerformance,
   saveExercisePerformanceEntries,
+  revertPerformanceEntries,
   recheckPersonalRecord,
 } from '@/services/trainingLogService';
 import { getExercises as fetchAllUserExercises } from '@/services/exerciseService';
@@ -34,6 +34,51 @@ import { displayExerciseName } from '@/lib/exerciseDisplay';
 const DEFAULT_DELOAD_PARAMS = {
     volumeMultiplier: 0.5,
     intensityMultiplier: 0.9,
+};
+
+// Fewer sets (the heaviest ones stay) at a lighter weight.
+const deloadSets = (sets: LoggedSet[]): LoggedSet[] => {
+  if (!sets || sets.length === 0) return sets;
+  const { volumeMultiplier, intensityMultiplier } = DEFAULT_DELOAD_PARAMS;
+
+  const keepCount = Math.max(1, Math.ceil(sets.length * volumeMultiplier));
+
+  const ranked = sets
+    .map((s, i) => ({ i, w: Number.isFinite(Number(s.weight)) ? Number(s.weight) : 0 }))
+    .sort((a, b) => b.w - a.w)
+    .slice(0, keepCount)
+    .map(x => x.i);
+
+  const selectedIndexSet = new Set(ranked);
+  return sets
+    .filter((_, i) => selectedIndexSet.has(i))
+    .map(set => ({
+      ...set,
+      weight: set.weight != null
+        ? roundToGymHalf(Number(set.weight) * intensityMultiplier)
+        : set.weight,
+    }));
+};
+
+// With no connection a Firestore write neither resolves nor rejects: it waits in
+// memory until the signal returns. `runWrite` stops waiting after a while so the
+// page never hangs, and hands the write back as `late`. Writes run one after the
+// other (module level: also across a remount), so a second Save can't overtake the
+// first one when both go out at reconnection.
+let lastWrite: Promise<unknown> = Promise.resolve();
+
+const runWrite = async <T,>(write: () => Promise<T>): Promise<{ done: true; result: T } | { done: false; late: Promise<T> }> => {
+  const op = lastWrite.then(write);
+  lastWrite = op.catch(() => undefined);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<{ done: false; late: Promise<T> }>(resolve => {
+    timer = setTimeout(() => resolve({ done: false, late: op }), navigator.onLine ? 10_000 : 1_500);
+  });
+  try {
+    return await Promise.race([op.then(result => ({ done: true as const, result })), timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
 };
 
 const normalizeForPR = (sets: LoggedSet[]) =>
@@ -99,6 +144,9 @@ export const useTrainingLog = (initialDate: Date) => {
 
   const [selectedDate, setSelectedDate] = useState<Date>(initialDate);
   const [isLoadingLog, setIsLoadingLog] = useState(true);
+  // The day could not be read. It must never pass for an empty day: saving that
+  // would overwrite (or delete) the stored log.
+  const [loadFailed, setLoadFailed] = useState(false);
   const [isSavingLog, setIsSavingLog] = useState(false);
   const [isDeletingLog, setIsDeletingLog] = useState(false);
 
@@ -124,6 +172,13 @@ export const useTrainingLog = (initialDate: Date) => {
   );
   
   const formattedDateId = format(selectedDate, 'yyyy-MM-dd');
+
+  // Bumped by every day load. An async handler keeps the number it started with and
+  // drops its result when it changed: the page shows another day by then.
+  const loadSeqRef = useRef(0);
+  // What is on screen now, for a write that finishes after its handler returned.
+  const onScreenRef = useRef({ baseline: originalLogState, isDeload });
+  onScreenRef.current = { baseline: originalLogState, isDeload };
   
   React.useEffect(() => {
     if (!user?.id) {
@@ -155,10 +210,28 @@ export const useTrainingLog = (initialDate: Date) => {
     return () => { alive = false; };
   }, [user?.id, displayedMonth]);
 
-  const fetchExercisePerformanceData = useCallback(async (exerciseId: string): Promise<ExercisePerformanceEntry | null> => {
+  const fetchExercisePerformanceData = useCallback(async (exerciseId: string, dateId: string): Promise<ExercisePerformanceEntry | null> => {
     if (!user?.id || !exerciseId) return null;
-    return await getLastNonDeloadPerformance(user.id, exerciseId);
+    return await getLastNonDeloadPerformance(user.id, exerciseId, dateId);
   }, [user?.id]);
+
+  // For adding exercises: a failed read costs the pre-fill, never the exercise.
+  const fetchPrefillData = async (exerciseIds: string[], dateId: string) => {
+    let failure: unknown = null;
+    const entries = await Promise.all(exerciseIds.map(async (id) => {
+      try {
+        return [id, await fetchExercisePerformanceData(id, dateId)] as const;
+      } catch (error) {
+        failure = error;
+        return [id, null] as const;
+      }
+    }));
+    if (failure) {
+      console.error('[useTrainingLog] pre-fill read failed:', failure);
+      toast({ title: t('common.loadErrorTitle'), description: t('log.toast.prefillError'), variant: "destructive" });
+    }
+    return new Map(entries);
+  };
 
   const refreshMonthFlags = useCallback(async () => {
     if (!user?.id) return;
@@ -172,15 +245,6 @@ export const useTrainingLog = (initialDate: Date) => {
     }
   }, [user?.id, displayedMonth]);
 
-  // One parallel read per unique exercise — replaces N sequential round-trips.
-  const fetchPerformanceDataByExerciseId = useCallback(async (exerciseIds: string[]) => {
-    const uniqueIds = Array.from(new Set(exerciseIds));
-    const entries = await Promise.all(
-      uniqueIds.map(async (id) => [id, await fetchExercisePerformanceData(id)] as const)
-    );
-    return new Map(entries);
-  }, [fetchExercisePerformanceData]);
-
   const getWarmupConfig = (exercise: Exercise): WarmupConfig => {
     if (exercise.warmup) {
       return exercise.warmup;
@@ -191,7 +255,9 @@ export const useTrainingLog = (initialDate: Date) => {
 
   const loadLogForDate = useCallback(async (dateToLoad: Date) => {
     const dateId = format(dateToLoad, 'yyyy-MM-dd');
+    const seq = ++loadSeqRef.current;
     if (!user?.id) {
+        setLoadFailed(false);
         setOriginalLogState(makeEmptyLog(dateId));
         setIsLoadingLog(false);
         return;
@@ -204,13 +270,12 @@ export const useTrainingLog = (initialDate: Date) => {
         if (fetchedLog) {
             const finalExercisesForCurrentLog = await Promise.all(
                 fetchedLog.exercises.map(async (exFromStoredLog) => {
-                    // `performanceEntry` (last non-deload sets for pre-filling)
-                    // dates itself by the newest LOG containing the exercise —
-                    // today's log once it's saved, performed or not. The stored
+                    // `performanceEntry` (PR, and the sessions before this day)
+                    // knows nothing of this day's log. The stored
                     // performanceEntries doc is the one only performed exercises
                     // update, so it alone can tell "done today" from "planned".
                     const [performanceEntry, storedEntry] = await Promise.all([
-                      fetchExercisePerformanceData(exFromStoredLog.exerciseId),
+                      fetchExercisePerformanceData(exFromStoredLog.exerciseId, dateId),
                       getLastLoggedPerformance(user.id!, exFromStoredLog.exerciseId),
                     ]);
                     const fullDef = availableExercises.find(e => e.id === exFromStoredLog.exerciseId);
@@ -268,13 +333,17 @@ export const useTrainingLog = (initialDate: Date) => {
                 deloadApplied: fetchedLog.deloadApplied ?? false,
                 deloadParams: fetchedLog.deloadParams,
             };
+            if (seq !== loadSeqRef.current) return;
+            setLoadFailed(false);
             setOriginalLogState(log);
             setSavedSnapshot(log);
             setIsDeload(log.isDeload ?? false);
             setDeloadApplied(log.deloadApplied ?? false);
 
         } else {
+            if (seq !== loadSeqRef.current) return;
             const empty = makeEmptyLog(dateId);
+            setLoadFailed(false);
             setOriginalLogState(empty);
             setSavedSnapshot(empty);
             setIsDeload(false);
@@ -283,12 +352,16 @@ export const useTrainingLog = (initialDate: Date) => {
 
     } catch (error: any) {
         console.error('[useTrainingLog] loadLogForDate failed:', error);
+        if (seq !== loadSeqRef.current) return;
         toast({ title: t('common.loadErrorTitle'), description: friendlyErrorMessage(error, t('log.toast.loadDay')), variant: "destructive" });
-        const empty = makeEmptyLog(dateId);
-        setOriginalLogState(empty);
-        setSavedSnapshot(empty);
+        setLoadFailed(true);
+        setOriginalLogState(null);
+        setSavedSnapshot(null);
+        setIsDeload(false);
+        setDeloadApplied(false);
     } finally {
-        setIsLoadingLog(false);
+        // A newer load is still running: the spinner is its to stop.
+        if (seq === loadSeqRef.current) setIsLoadingLog(false);
     }
   }, [user?.id, toast, fetchExercisePerformanceData, availableExercises]);
 
@@ -377,31 +450,7 @@ export const useTrainingLog = (initialDate: Date) => {
 
   const applyDeloadTransform = useCallback((log: WorkoutLog | null): WorkoutLog | null => {
     if (!log) return null;
-    const { volumeMultiplier, intensityMultiplier } = DEFAULT_DELOAD_PARAMS;
-  
-    const transformSets = (sets: LoggedSet[]): LoggedSet[] => {
-      if (!sets || sets.length === 0) return sets;
-  
-      const keepCount = Math.max(1, Math.ceil(sets.length * volumeMultiplier));
-  
-      const ranked = sets
-        .map((s, i) => ({ i, w: Number.isFinite(Number(s.weight)) ? Number(s.weight) : 0 }))
-        .sort((a, b) => b.w - a.w)
-        .slice(0, keepCount)
-        .map(x => x.i);
-  
-      const selectedIndexSet = new Set(ranked);
-      return sets
-        .filter((_, i) => selectedIndexSet.has(i))
-        .map(set => ({
-          ...set,
-          weight: set.weight != null
-            ? roundToGymHalf(Number(set.weight) * intensityMultiplier)
-            : set.weight,
-      }));
-    };
-  
-    return { ...log, exercises: log.exercises.map(ex => ({ ...ex, sets: transformSets(ex.sets) })) };
+    return { ...log, exercises: log.exercises.map(ex => ({ ...ex, sets: deloadSets(ex.sets) })) };
   }, []);
 
   // The displayed log is *derived* from the baseline, never stored — so deload
@@ -425,8 +474,22 @@ export const useTrainingLog = (initialDate: Date) => {
 
 
 
+  // The baseline of an applied deload holds reduced sets, so an exercise that joins
+  // it is reduced too: `currentLog` won't, and the cards are read-only in a deload.
+  const joinsReduced = isDeload && deloadApplied;
+
+  /** Deload on/off. Off is refused once the app stored the reduced sets: the original ones are gone. */
+  const toggleDeload = () => {
+    if (isDeload && deloadApplied && originalLogState?.deloadParams) {
+      toast({ title: t('log.toast.deloadLockedTitle'), description: t('log.toast.deloadLockedDesc') });
+      return;
+    }
+    setIsDeload(!isDeload);
+  };
+
   const handleSelectRoutine = async (routineId: string) => {
-    if (!user?.id) return;
+    if (!user?.id || loadFailed) return;
+    const seq = loadSeqRef.current;
     const dateOfLog = format(selectedDate, 'yyyy-MM-dd'); 
 
     if (routineId === "none") {
@@ -442,10 +505,12 @@ export const useTrainingLog = (initialDate: Date) => {
 
     const currentNotes = currentLog?.notes || '';
 
-    const exercisesFromRoutine: LoggedExercise[] = await Promise.all(
-        selectedRoutine.exercises.map(async (routineEx, index) => {
+    const perfById = await fetchPrefillData(selectedRoutine.exercises.map(ex => ex.id), dateOfLog);
+    if (seq !== loadSeqRef.current) return;
+
+    const exercisesFromRoutine: LoggedExercise[] = selectedRoutine.exercises.map((routineEx, index) => {
             const fullExerciseDef = availableExercises.find(ex => ex.id === routineEx.id);
-            const performanceEntry = await fetchExercisePerformanceData(routineEx.id);
+            const performanceEntry = perfById.get(routineEx.id) ?? null;
             let initialSets: LoggedSet[];
             if (performanceEntry?.lastPerformedSets && performanceEntry.lastPerformedSets.length > 0) {
                 initialSets = performanceEntry.lastPerformedSets.map((s, i) => ({
@@ -480,8 +545,7 @@ export const useTrainingLog = (initialDate: Date) => {
                 setStructure: routineEx.setStructure ?? 'normal',
                 setStructureOverride: null,
             };
-        })
-    );
+    });
     const newLog = { 
         id: dateOfLog, 
         date: dateOfLog, 
@@ -498,7 +562,8 @@ export const useTrainingLog = (initialDate: Date) => {
   };
 
   const addExerciseToLog = async (exercise: Exercise, index?: number) => {
-    if (!user?.id) return;
+    if (!user?.id || loadFailed) return;
+    const seq = loadSeqRef.current;
 
     // One exercise per day, same rule as routines. The picker already marks logged
     // exercises as "Added"; this guards the other entry points.
@@ -512,7 +577,8 @@ export const useTrainingLog = (initialDate: Date) => {
 
     const dateOfLog = format(selectedDate, 'yyyy-MM-dd');
 
-    const performanceEntry = await fetchExercisePerformanceData(exercise.id);
+    const performanceEntry = (await fetchPrefillData([exercise.id], dateOfLog)).get(exercise.id) ?? null;
+    if (seq !== loadSeqRef.current) return;
 
     let initialSets: LoggedSet[];
     if (performanceEntry?.lastPerformedSets && performanceEntry.lastPerformedSets.length > 0) {
@@ -524,6 +590,7 @@ export const useTrainingLog = (initialDate: Date) => {
     } else {
         initialSets = [{ id: `set-${dateOfLog}-${exercise.id}-0-${Date.now()}`, reps: null, weight: null, isProvisional: true }];
     }
+    if (joinsReduced) initialSets = deloadSets(initialSets);
 
     const currentPR = performanceEntry?.personalRecord
       ? { reps: performanceEntry.personalRecord.reps, weight: performanceEntry.personalRecord.weight }
@@ -577,11 +644,14 @@ export const useTrainingLog = (initialDate: Date) => {
 
   const replaceExerciseInLog = async (exerciseIdToReplace: string, newExercise: Exercise) => {
     if (!user?.id) return;
+    const seq = loadSeqRef.current;
     const dateOfLog = format(selectedDate, 'yyyy-MM-dd');
-    const performanceEntry = await fetchExercisePerformanceData(newExercise.id);
+    const performanceEntry = (await fetchPrefillData([newExercise.id], dateOfLog)).get(newExercise.id) ?? null;
+    if (seq !== loadSeqRef.current) return;
 
-    const initialSets: LoggedSet[] = (performanceEntry?.lastPerformedSets?.length ? performanceEntry.lastPerformedSets : [{ reps: null, weight: null }])
+    const lastSets: LoggedSet[] = (performanceEntry?.lastPerformedSets?.length ? performanceEntry.lastPerformedSets : [{ reps: null, weight: null }])
       .map((s, i) => ({ ...s, id: `set-${dateOfLog}-${newExercise.id}-${i}-${Date.now()}`, isProvisional: true }));
+    const initialSets = joinsReduced ? deloadSets(lastSets) : lastSets;
 
     const currentPR = performanceEntry?.personalRecord
       ? { reps: performanceEntry.personalRecord.reps, weight: performanceEntry.personalRecord.weight }
@@ -622,13 +692,19 @@ export const useTrainingLog = (initialDate: Date) => {
     });
   };
 
-  const reorderExercisesInLog = (reorderedExercises: LoggedExercise[]) => {
+  // Takes the new ORDER only. The caller holds the displayed exercises, whose sets
+  // are reduced in Deload mode and must not reach the baseline.
+  const reorderExercisesInLog = (orderedRowIds: string[]) => {
      mutateBaseline((base) => {
         if (!base) return null;
+        const position = new Map(orderedRowIds.map((id, i) => [id, i]));
+        const exercises = [...base.exercises].sort(
+          (a, b) => (position.get(a.id) ?? Infinity) - (position.get(b.id) ?? Infinity) || 0
+        );
         return { 
             ...base, 
-            exercises: reorderedExercises,
-            exerciseIds: reorderedExercises.map(e => e.exerciseId) 
+            exercises,
+            exerciseIds: exercises.map(e => e.exerciseId) 
         };
     });
   };
@@ -645,7 +721,8 @@ export const useTrainingLog = (initialDate: Date) => {
     });
   };
   
-  // "Same as last time": the pre-filled sets were done exactly as shown. Dropping
+  // "Same as last time" (in Deload mode "Done", the only way to say so there, as the
+  // cards are read-only): the pre-filled sets were done exactly as shown. Dropping
   // the prefill is what makes them count as performed — `isProvisional` and the
   // save path's `plannedIds` both derive from it — without inventing an edit.
   // Returns the new baseline so the caller can save it in the same tap — state
@@ -690,6 +767,9 @@ export const useTrainingLog = (initialDate: Date) => {
       toast({ title: t('common.error'), description: t('log.toast.noDataSave'), variant: "destructive" });
       return;
     }
+    const userId = user.id;
+    const seq = loadSeqRef.current;
+    const lastSaved = savedSnapshot;
     setIsSavingLog(true);
 
     try {
@@ -722,88 +802,118 @@ export const useTrainingLog = (initialDate: Date) => {
           .map(ex => ex.id)
       );
 
-      const perfById = await fetchPerformanceDataByExerciseId(
-        logToSave.exercises.map(ex => ex.exerciseId)
-      );
-
-      const exercisesWithUpdatedPrs = logToSave.exercises.map((loggedEx) => {
+      const exercisesToSave = logToSave.exercises.map((loggedEx) => {
         const { isProvisional: _uiFlag, ...restOfEx } = loggedEx;
-        const isProvisional = plannedIds.has(loggedEx.id);
-        const performanceEntry = perfById.get(restOfEx.exerciseId) ?? null;
-        const storedPR = performanceEntry?.personalRecord
-            ? { reps: performanceEntry.personalRecord.reps, weight: performanceEntry.personalRecord.weight }
-            : null;
         const sets = restOfEx.sets.map(s => {
             const { isProvisional: setProvisional, ...restOfSet } = s;
             return restOfSet;
         });
 
-        // Fold today's best set into the local PR display (the backend entry is
-        // updated below) so no refetch is needed after saving.
-        const bestToday = (!isDeload && !isProvisional) ? pickBestSet(sets) : null;
-        const currentPR = bestToday && isBetterPR(bestToday, storedPR) ? bestToday : storedPR;
-
         return {
           ...restOfEx,
-          personalRecordDisplay: formatPR(currentPR),
-          currentPR: currentPR,
           // The one place that still knows whether this exercise was actually
           // done: `isProvisional` is derived here and stripped on save, so it is
           // persisted as `performed` for the PR rescan to read back later.
-          performed: !isProvisional,
+          performed: !plannedIds.has(loggedEx.id),
           sets,
         };
       });
 
       const finalLogToSave: WorkoutLog = {
         ...logToSave,
-        exercises: exercisesWithUpdatedPrs,
-        exerciseIds: Array.from(new Set(exercisesWithUpdatedPrs.map(ex => ex.exerciseId))),
+        exercises: exercisesToSave,
+        exerciseIds: Array.from(new Set(exercisesToSave.map(ex => ex.exerciseId))),
       };
 
       const shouldSaveMainLogDocument = finalLogToSave.exercises.length > 0 || (finalLogToSave.notes && finalLogToSave.notes.trim() !== '') || finalLogToSave.routineId;
 
-      if (shouldSaveMainLogDocument) {
-          await saveLogService(user.id, finalLogToSave.id, finalLogToSave);
-          if (!finalLogToSave.isDeload) {
-            const entriesToPersist = logToSave.exercises
-              .filter(ex => !plannedIds.has(ex.id))
-              .map(ex => ({ exerciseId: ex.exerciseId, sets: ex.sets }));
-            if (entriesToPersist.length > 0) {
-              await saveExercisePerformanceEntries(user.id, entriesToPersist, finalLogToSave.id);
-            }
-          }
+      type StoredPRs = Awaited<ReturnType<typeof saveExercisePerformanceEntries>>;
+      type SaveResult = { kind: 'saved'; prs: StoredPRs } | { kind: 'cleared' } | { kind: 'empty' };
+
+      const write = async (): Promise<SaveResult> => {
+        if (!shouldSaveMainLogDocument) {
+          const existing = await fetchLogService(userId, finalLogToSave.id);
+          if (!existing) return { kind: 'empty' };
+          await deleteLogService(userId, finalLogToSave.id, existing.exercises.map(ex => ex.exerciseId));
+          return { kind: 'cleared' };
+        }
+
+        await saveLogService(userId, finalLogToSave.id, finalLogToSave);
+        if (finalLogToSave.isDeload) {
+          // A day saved as a normal session is a deload from now on: what it stamped
+          // goes back to the other logs.
+          const prs: StoredPRs = lastSaved && !lastSaved.isDeload
+            ? await revertPerformanceEntries(userId, lastSaved.exerciseIds, finalLogToSave.id)
+            : new Map();
+          return { kind: 'saved', prs };
+        }
+        const entriesToPersist = logToSave.exercises
+          .filter(ex => !plannedIds.has(ex.id))
+          .map(ex => ({ exerciseId: ex.exerciseId, sets: ex.sets }));
+        return { kind: 'saved', prs: await saveExercisePerformanceEntries(userId, entriesToPersist, finalLogToSave.id) };
+      };
+
+      // `updatePage` false: the page shows something else by now, so only report.
+      const finish = async (result: SaveResult, updatePage: boolean) => {
+        const date = finalLogToSave.id;
+        if (result.kind === 'saved') {
           // Update local state from the payload just saved instead of refetching,
           // with `isProvisional` re-derived so the Coach and later saves still
           // see planned exercises as planned. A planned exercise's prefill is
-          // re-pointed at the saved sets, exactly as a reload rebuilds it.
+          // re-pointed at the saved sets, exactly as a reload rebuilds it. The PR is
+          // the one now stored, which a corrected set can have LOWERED.
           const savedLocal: WorkoutLog = {
             ...finalLogToSave,
-            exercises: finalLogToSave.exercises.map(ex =>
-              plannedIds.has(ex.id) && ex.prefill
-                ? withDerivedProvisional({ ...ex, prefill: { ...ex.prefill, sets: ex.sets.map(s => ({ reps: s.reps ?? null, weight: s.weight ?? null })) } })
-                : withDerivedProvisional(ex)
-            ),
+            exercises: finalLogToSave.exercises.map(ex => {
+              const stored = result.prs.get(ex.exerciseId);
+              const currentPR = stored === undefined
+                ? (ex.currentPR ?? null)
+                : stored && { reps: stored.reps, weight: stored.weight };
+              const saved = { ...ex, currentPR, personalRecordDisplay: formatPR(currentPR) };
+              return plannedIds.has(ex.id) && ex.prefill
+                ? withDerivedProvisional({ ...saved, prefill: { ...ex.prefill, sets: ex.sets.map(s => ({ reps: s.reps ?? null, weight: s.weight ?? null })) } })
+                : withDerivedProvisional(saved);
+            }),
           };
-          setOriginalLogState(savedLocal);
-          setSavedSnapshot(savedLocal);
-          setDeloadApplied(finalLogToSave.deloadApplied ?? false);
-          await refreshMonthFlags();
-          toast({ title: t('log.toast.savedTitle'), description: t('log.toast.savedDesc', { date: formattedDateId }) });
-      } else {
-          const existingLogDocument = await fetchLogService(user.id, finalLogToSave.id);
-          if (existingLogDocument) {
-              await deleteLogService(user.id, finalLogToSave.id);
-              await Promise.all(existingLogDocument.exercises.map(exInDeletedLog =>
-                  updatePerformanceEntryOnLogDelete(user.id!, exInDeletedLog.exerciseId, finalLogToSave.id)
-              ));
-              await refreshMonthFlags();
-              setSavedSnapshot(finalLogToSave);
-              toast({ title: t('log.toast.clearedTitle'), description: t('log.toast.clearedDesc', { date: formattedDateId }) });
-          } else {
-              setSavedSnapshot(finalLogToSave);
-              toast({ title: t('log.toast.notSavedTitle'), description: t('log.toast.notSavedDesc') });
+          if (updatePage) {
+            setOriginalLogState(savedLocal);
+            setSavedSnapshot(savedLocal);
+            setDeloadApplied(finalLogToSave.deloadApplied ?? false);
           }
+          toast({ title: t('log.toast.savedTitle'), description: t('log.toast.savedDesc', { date }) });
+        } else {
+          if (updatePage) {
+            const empty = makeEmptyLog(date);
+            setOriginalLogState(empty);
+            setSavedSnapshot(empty);
+            setIsDeload(false);
+            setDeloadApplied(false);
+          }
+          toast(result.kind === 'cleared'
+            ? { title: t('log.toast.clearedTitle'), description: t('log.toast.clearedDesc', { date }) }
+            : { title: t('log.toast.notSavedTitle'), description: t('log.toast.notSavedDesc') });
+        }
+        if (result.kind !== 'empty') await refreshMonthFlags();
+      };
+
+      const outcome = await runWrite(write);
+      if (outcome.done) {
+        await finish(outcome.result, seq === loadSeqRef.current);
+      } else {
+        // The log stays "unsaved" meanwhile, so closing the tab warns first.
+        toast({ title: t('log.toast.pendingTitle'), description: t('log.toast.pendingSaveDesc'), variant: "destructive" });
+        outcome.late.then(
+          result => finish(
+            result,
+            seq === loadSeqRef.current
+              && onScreenRef.current.baseline === baseline
+              && onScreenRef.current.isDeload === isDeload,
+          ),
+          (error: unknown) => {
+            console.error('[useTrainingLog] late save failed:', error);
+            toast({ title: t('common.saveErrorTitle'), description: friendlyErrorMessage(error, t('log.toast.saveError')), variant: "destructive" });
+          },
+        );
       }
 
     } catch (error: any) {
@@ -880,35 +990,43 @@ export const useTrainingLog = (initialDate: Date) => {
       return;
     }
     setIsDeletingLog(true);
+    const userId = user.id;
+    const seq = loadSeqRef.current;
     const logIdToDelete = currentLog.id;
 
-    try {
-      const logSnapshotForPrUpdate = await fetchLogService(user.id, logIdToDelete);
-      const exercisesInDeletedLog = logSnapshotForPrUpdate ? [...logSnapshotForPrUpdate.exercises] : [];
-
-      await deleteLogService(user.id, logIdToDelete);
-
-      await Promise.all(exercisesInDeletedLog.map(deletedEx =>
-        updatePerformanceEntryOnLogDelete(user.id!, deletedEx.exerciseId, logIdToDelete)
-          .catch((prClearError: any) => {
-            console.error(`[HOOK] deleteCurrentLog: Failed to clear/update PR for ${deletedEx.name}: ${prClearError.message}`);
-          })
-      ));
-
-      const empty = makeEmptyLog(logIdToDelete);
-      setOriginalLogState(empty);
-      setSavedSnapshot(empty);
-      setIsDeload(false);
-      setDeloadApplied(false);
-
+    const write = async () => {
+      const stored = await fetchLogService(userId, logIdToDelete);
+      if (stored) {
+        await deleteLogService(userId, logIdToDelete, stored.exercises.map(ex => ex.exerciseId));
+      }
+    };
+    const finish = async () => {
+      if (seq === loadSeqRef.current) {
+        const empty = makeEmptyLog(logIdToDelete);
+        setOriginalLogState(empty);
+        setSavedSnapshot(empty);
+        setIsDeload(false);
+        setDeloadApplied(false);
+      }
       toast({ title: t('log.toast.deletedTitle'), description: t('log.toast.deletedDesc', { date: logIdToDelete }) });
       await refreshMonthFlags();
-    } catch (error: any) {
+    };
+    // The delete is one batch, so after a failure the page still shows what is stored.
+    const fail = (error: unknown) => {
       console.error('[useTrainingLog] deleteCurrentLog failed:', error);
       toast({ title: t('common.deleteErrorTitle'), description: friendlyErrorMessage(error, t('log.toast.deleteError')), variant: "destructive" });
-      if (user?.id) { 
-        await loadLogForDate(selectedDate);
+    };
+
+    try {
+      const outcome = await runWrite(write);
+      if (outcome.done) {
+        await finish();
+      } else {
+        toast({ title: t('log.toast.pendingTitle'), description: t('log.toast.pendingDeleteDesc'), variant: "destructive" });
+        outcome.late.then(finish, fail);
       }
+    } catch (error) {
+      fail(error);
     } finally {
       setIsDeletingLog(false);
     }
@@ -919,6 +1037,8 @@ export const useTrainingLog = (initialDate: Date) => {
     setSelectedDate,
     currentLog,
     isLoadingLog,
+    loadFailed,
+    reloadLog: () => loadLogForDate(selectedDate),
     isSavingLog,
     isDeletingLog,
     isDirty,
@@ -943,7 +1063,7 @@ export const useTrainingLog = (initialDate: Date) => {
     updateOverallLogNotes,
     deleteCurrentLog,
     isDeload,
-    setIsDeload,
+    toggleDeload,
     displayedMonth,
     setDisplayedMonth,
   };
