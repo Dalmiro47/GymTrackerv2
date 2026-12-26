@@ -4,6 +4,12 @@ Newest first. Dates carry only the precision that was recorded. Rules live in AG
 
 `REVIEW.md`, cited below, is the 2026-06-11 code review, removed from the tree and kept in git history (added in commit `aadc5dc`).
 
+## 2026-12-26: Compact MCP answers
+
+- **Decision:** every MCP tool answer is JSON without indentation. In the read tools a logged set is a string `<reps>x<weight in kg>`, `?` for a missing value, and `get_current_workout` has no `setNumber`: the array position is the set number. Write answers keep their set objects.
+- **Why:** the answers cost tokens in every chat that reads them.
+- **Rejected:** strings in write answers (their shapes stay); rewriting the golden files of the single-session regression tests (they stay the record from before, and the tests convert their read sets).
+
 ## 2026-12-26: Several workout sessions on one day
 
 - **Decision:** (A) a session is one log document. The first of a day keeps the id `YYYY-MM-DD`, a later one is `_2` to `_5` (`src/lib/sessionId.ts`), so stored logs are read as they are: no migration and no rules change. (B) `MAX_SESSIONS_PER_DAY` is the switch for new sessions; `MAX_SESSION_SEQ` bounds every id and read and is never lowered. To stop new sessions, set the switch to 1. Never revert the PR while a `_2` log exists: the old code cannot read that id as a date. (C) the progression engine counts one session per day, the best one, so two sessions of a day never confirm a top or count as a stall. (D) no exercise of Cardio or Other (the sauna is one) gives hard sets, in the MCP summary and in the app coach context. (E) the first save of a second or later session from the app needs a connection: it takes its number in a transaction, so it never writes over another session. (F) each session button of `/log` shows its routine name ("Session {n}" without one).

@@ -16,7 +16,7 @@ import { groupMarks } from '@/lib/setStructureGroups';
 import { lastSessionOrDeload } from '@/lib/workoutLogDoc';
 import { withTimeout } from './limits';
 import { MAX_HEALTH_DAYS, isSafeDocId, type McpRepo, type McpWriteReads, type RawDoc, type RawList } from './repo.server';
-import { compactJsonResult, errorResult, jsonResult, type ToolResult } from './results';
+import { errorResult, jsonResult, type ToolResult } from './results';
 import { readScheduleItems } from './schedule';
 import { deloadSignal, weekRows } from './trainingSummary';
 import { WEEK_TIME_ZONE, addDays, berlinYmd, isRealYmd, isoWeekOf, weekRange } from './week';
@@ -138,11 +138,12 @@ function routineOut(doc: RawDoc, language: Language) {
   };
 }
 
-/** Working sets as logged; a fully empty row is not a set. */
+/** Working sets as logged, each "<reps>x<weight in kg>" with "?" for a missing value; a fully empty row is not a set. */
 const setsOut = (v: unknown) =>
   records(v)
     .map(s => ({ reps: num(s.reps), weight: num(s.weight) }))
-    .filter(s => s.reps !== null || s.weight !== null);
+    .filter(s => s.reps !== null || s.weight !== null)
+    .map(s => `${s.reps ?? '?'}x${s.weight ?? '?'}`);
 
 /**
  * `performed === false` means the exercise was saved as a plan: its sets are a
@@ -438,7 +439,7 @@ export function createReadTools(repo: ReadToolsRepo, now: () => Date = () => new
             ...marks[i],
             status,
             // A planned exercise's sets are a copy of the last session, so they are left out.
-            ...(status === 'performed' ? { sets: setsOut(ex.sets).map((s, n) => ({ setNumber: n + 1, ...s })) } : {}),
+            ...(status === 'performed' ? { sets: setsOut(ex.sets) } : {}),
             exerciseSetup: str(lib ? lib.data.exerciseSetup : ex.exerciseSetup),
             // The target: the rep range, and the sets of the last session that was lifted and was not a deload
             // (the newest deload, marked as one, when there is no other).
@@ -521,7 +522,7 @@ export function createReadTools(repo: ReadToolsRepo, now: () => Date = () => new
 
         const freshFrom = addDays(today, -STALL_FRESH_DAYS);
         const stalledNow = rows.filter(ex => ex.stalled && ex.lastValidSession !== null && ex.lastValidSession.date >= freshFrom).length;
-        return compactJsonResult({
+        return jsonResult({
           today,
           weeks: weekRows(logs, today, weeks),
           exercises: rows,
@@ -632,8 +633,7 @@ export function createReadTools(repo: ReadToolsRepo, now: () => Date = () => new
         });
 
         const daysPerWeekTarget = toCoachProfile(profile).daysPerWeekTarget ?? null;
-        // Compact: the session of a day is also the first or a later entry of its sessions.
-        return compactJsonResult({
+        return jsonResult({
           week: range.week,
           monday: range.monday,
           sunday: range.sunday,
@@ -714,6 +714,9 @@ const TARGET_NOTE =
 const UTC_NOTE ='The window is cut on the server\'s UTC date, so it can be one day wider than the local view.';
 const OPEN_NOTE =
   'sessionOpen true marks a workout session that start_workout opened and finish_workout has not closed yet; it is absent otherwise.';
+const SETS_NOTE =
+  'Each set is a string "<reps>x<weight in kg>", reps x kg and never weight x reps: "12x50" is 12 reps at 50 kg, ' +
+  '"10x52.5" is 10 reps at 52.5 kg; "?" is a missing value.';
 const STATUS_NOTE =
   'status "planned" means the exercise was saved as a plan and its sets are a copy of the last session, not a lift.';
 
@@ -765,7 +768,7 @@ export function registerReadTools(server: McpServer, repo: ReadToolsRepo, now?: 
       title: 'Recent workout logs',
       description:
         `Workout logs of the last \`days\` days (default 14, max 90), one per session, newest first, each with its day, ` +
-        `sessionId and kind (strength, cardio or other). Weights in kg. ` +
+        `sessionId and kind (strength, cardio or other). ${SETS_NOTE} ` +
         `${STATUS_NOTE} isDeload marks a deload or a comeback session: a deload made in the app holds reduced weights and sets, ` +
         `one marked with set_log_deload holds the sets as lifted. coachNotes is the coach summary and ` +
         `duration the length in whole minutes that finish_workout stored for that session, when there is one. ${OPEN_NOTE} ${UTC_NOTE} ${NAMES_NOTE}`,
@@ -781,7 +784,7 @@ export function registerReadTools(server: McpServer, repo: ReadToolsRepo, now?: 
       title: 'Exercise history',
       description:
         `Sessions of one exercise in the last \`days\` days (default 120, max 365), newest first, ` +
-        `at most \`limit\` (default 10, max 30), each with its day and sessionId. Weights in kg. ${STATUS_NOTE} ${UTC_NOTE}`,
+        `at most \`limit\` (default 10, max 30), each with its day and sessionId. ${SETS_NOTE} ${STATUS_NOTE} ${UTC_NOTE}`,
       inputSchema: toolSchemas.get_exercise_history,
       annotations,
     },
@@ -808,12 +811,12 @@ export function registerReadTools(server: McpServer, repo: ReadToolsRepo, now?: 
       description:
         `The open workout session, started with start_workout: a log of today in Europe/Berlin, or of yesterday ` +
         `when the session runs past midnight; sessionId names it. session is null when none is open. Each exercise is performed (with ` +
-        `its logged sets, numbered from 1) or planned (no set logged yet). next is the id of the first planned ` +
+        `its logged sets: the position in the array, counted from 1, is the set number that log_set takes) or planned (no set logged yet). next is the id of the first planned ` +
         `exercise. elapsedMin is the whole minutes since start_workout (null when unknown). The target of an exercise is its rep range (progressiveOverload, repRange) and lastSession: the ` +
         `sets of the last session where it was lifted, not a deload, in the last 180 days; when only deload sessions exist, ` +
         `the newest of them with isDeload true (null when none). Earlier sessions of the same day count too, and ` +
         `lastSession gives the day only. ${TARGET_NOTE} It does not change while the sets of this session are logged. A ` +
-        `routine stores no set count; use the count of lastSession. Weights in kg. Log each set with log_set and ` +
+        `routine stores no set count; use the count of lastSession. ${SETS_NOTE} Log each set with log_set and ` +
         `close the session with finish_workout. ` +
         `Edit the open session with add_workout_exercise, remove_workout_exercise, replace_workout_exercise, ` +
         `reorder_workout_exercises, remove_last_set and repeat_last. ${GROUP_NOTE} ${EQUIPMENT_NOTE} ${NAMES_NOTE}`,
@@ -828,7 +831,7 @@ export function registerReadTools(server: McpServer, repo: ReadToolsRepo, now?: 
     {
       title: 'Training summary',
       description:
-        `The state of the training, as compact JSON. exercises: each exercise of the current routines once (Cardio and ` +
+        `The state of the training. exercises: each exercise of the current routines once (Cardio and ` +
         `Other left out) with nextTarget, stalledSessions (sessions in a row with no more total reps at the same weight), ` +
         `stalled (3 or more) and lastValidSession. ${TARGET_NOTE} weeks: the last \`weeks\` ISO weeks in Europe/Berlin ` +
         `(default 6, max 26), oldest first and the current one included, with sessions, deloadSessions (part of sessions) ` +
@@ -849,9 +852,9 @@ export function registerReadTools(server: McpServer, repo: ReadToolsRepo, now?: 
     {
       title: 'Week status',
       description:
-        `One ISO week, Monday to Sunday in Europe/Berlin (default: the current week), as compact JSON: each day with ` +
+        `One ISO week, Monday to Sunday in Europe/Berlin (default: the current week): each day with ` +
         `sessions (every session, in order, each with sessionId and kind) and session (the first performed strength ` +
-        `one, else the first), and each exercise as performed, planned or skipped. Weights in kg. planned = saved as a plan, not lifted; ` +
+        `one, else the first), and each exercise as performed, planned or skipped. ${SETS_NOTE} planned = saved as a plan, not lifted; ` +
         `on a day before today, planned means the exercise was not lifted. skipped = in the routine version of ` +
         `that day, not in that session's log (a routine edit later the same day counts as that day's version; ` +
         `routineBasis "unknown" means no version was found and nothing is marked skipped). sessionsDone counts ` +

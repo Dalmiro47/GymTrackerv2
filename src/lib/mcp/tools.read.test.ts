@@ -434,7 +434,7 @@ test('get_recent_logs: UTC cutoff, bounded read, planned vs performed', async ()
         isDeload: true,
         notes: 'tired',
         exercises: [
-          { exerciseId: 'bench', name: 'Bench', muscleGroup: 'Chest', setStructure: 'normal', status: 'planned', sets: [{ reps: 8, weight: 80 }], notes: 'easy' },
+          { exerciseId: 'bench', name: 'Bench', muscleGroup: 'Chest', setStructure: 'normal', status: 'planned', sets: ['8x80'], notes: 'easy' },
           { exerciseId: 'row', name: 'Row', muscleGroup: 'Back', setStructure: 'dropSet', status: 'performed', sets: [] },
           { exerciseId: 'curl', name: 'Curl', muscleGroup: 'Biceps', setStructure: 'triset', status: 'performed', sets: [] },
         ],
@@ -469,8 +469,8 @@ test('get_exercise_history: filters by exerciseId in code, newest first, capped 
     returned: 2,
     truncated: true,
     sessions: [
-      { date: '2026-03-14', sessionId: '2026-03-14', isDeload: false, status: 'planned', sets: [{ reps: 8, weight: 80 }] },
-      { date: '2026-03-07', sessionId: '2026-03-07', isDeload: true, status: 'performed', sets: [{ reps: 8, weight: 80 }] },
+      { date: '2026-03-14', sessionId: '2026-03-14', isDeload: false, status: 'planned', sets: ['8x80'] },
+      { date: '2026-03-07', sessionId: '2026-03-07', isDeload: true, status: 'performed', sets: ['8x80'] },
     ],
   });
 });
@@ -480,6 +480,35 @@ test('get_exercise_history: no session in the window is an empty list, not an er
   assert.equal(out.returned, 0);
   assert.equal(out.name, null);
   assert.deepEqual(out.sessions, []);
+});
+
+test('every read tool that returns sets gives "<reps>x<kg>" strings: decimals, zero weight, a missing value', async () => {
+  const sets = [
+    { id: 'a', reps: 10, weight: 52.5 },
+    { id: 'b', reps: 12, weight: 0 },
+    { id: 'c', reps: null, weight: 50 },
+    { id: 'd', reps: 12, weight: null },
+    { id: 'e', reps: null, weight: null },
+  ];
+  const expected = ['10x52.5', '12x0', '?x50', '12x?'];
+  const lift = { exerciseId: 'bench', name: 'Bench', muscleGroup: 'Chest', sets };
+  const { tools } = fakeRepo({ logs: [log('2026-03-16', [lift], { sessionOpen: true }), log('2026-03-09', [lift])] });
+
+  const results = [
+    await tools.get_recent_logs({ days: 14 }),
+    await tools.get_exercise_history({ exerciseId: 'bench', days: 120, limit: 10 }),
+    await tools.get_current_workout({}),
+    await tools.get_week_status({ week: '2026-W12' }),
+  ];
+  // No indentation: a result is the shortest JSON of its value.
+  for (const result of results) assert.equal(result.content[0].text, JSON.stringify(body(result)));
+
+  const [recent, history, current, week] = results.map(body);
+  assert.deepEqual(recent.logs[0].exercises[0].sets, expected);
+  assert.deepEqual(history.sessions[0].sets, expected);
+  assert.deepEqual(current.session.exercises[0].sets, expected);
+  assert.deepEqual(current.session.exercises[0].lastSession.sets, expected);
+  assert.deepEqual(week.days[0].session.exercises[0].sets, expected);
 });
 
 // ─── Week status ─────────────────────────────────────────────────────
@@ -559,9 +588,9 @@ test('get_week_status: performed, planned, skipped and extra exercises; sets onl
     routineBasis: 'current',
     notes: 'ok',
     exercises: [
-      { exerciseId: 'a', name: 'Name a', status: 'performed', sets: [{ reps: 8, weight: 80 }] },
+      { exerciseId: 'a', name: 'Name a', status: 'performed', sets: ['8x80'] },
       { exerciseId: 'b', name: 'Name b', status: 'planned' },
-      { exerciseId: 'z', name: 'Name z', status: 'performed', sets: [{ reps: 8, weight: 80 }], inRoutine: false },
+      { exerciseId: 'z', name: 'Name z', status: 'performed', sets: ['8x80'], inRoutine: false },
       { exerciseId: 'c', name: 'Name c', status: 'skipped' },
     ],
   };
@@ -600,7 +629,7 @@ test('get_week_status: an all-planned session is not done; a deload session is',
     kind: 'strength',
     isDeload: false,
     status: 'performed',
-    exercises: [{ exerciseId: 'q', name: 'Name q', status: 'performed', sets: [{ reps: 8, weight: 80 }] }],
+    exercises: [{ exerciseId: 'q', name: 'Name q', status: 'performed', sets: ['8x80'] }],
   });
   assert.deepEqual(session('2026-11-13'), { sessionId: '2026-11-13', kind: 'other', isDeload: false, status: 'planned', notes: 'rest', exercises: [] });
 
@@ -944,12 +973,12 @@ test('get_current_workout: the open log with done sets, the next exercise and ea
     setStructure: 'superset',
     group: 1,
     status: 'performed',
-    sets: [{ setNumber: 1, reps: 8, weight: 82.5 }, { setNumber: 2, reps: 6, weight: 82.5 }],
+    sets: ['8x82.5', '6x82.5'],
     exerciseSetup: 'Flat',
     progressiveOverload: '6-8 reps',
     repRange: { min: 6, max: 8 },
     loadIncrementKg: 2.5,
-    lastSession: { date: '2026-03-09', sets: [{ reps: 8, weight: 80 }] },
+    lastSession: { date: '2026-03-09', sets: ['8x80'] },
     nextTarget: { source: 'engine', reason: 'confirm_top', weight: 80, reps: [8], basedOn: { date: '2026-03-09', isDeload: false } },
   });
   // A planned exercise has no sets of its own: the stored ones are a copy. The override is the structure.
@@ -964,7 +993,7 @@ test('get_current_workout: the open log with done sets, the next exercise and ea
     repRange: { min: 8, max: 10 },
     warmupTemplate: 'MACHINE_COMPOUND',
     dumbbellLoad: 'perHand',
-    lastSession: { date: '2026-03-09', sets: [{ reps: 10, weight: 50 }, { reps: 9, weight: 50 }] },
+    lastSession: { date: '2026-03-09', sets: ['10x50', '9x50'] },
     nextTarget: { source: 'engine', reason: 'add_rep', weight: 50, reps: [10, 10], basedOn: { date: '2026-03-09', isDeload: false } },
   });
   // Gone from the library: the log's copy of the range, and no last session.
@@ -1200,7 +1229,7 @@ test('get_health: a missing or non-numeric new field is left out', async () => {
 test('get_current_workout: with only deload sessions, lastSession is the newest one with isDeload true', async () => {
   const { tools } = fakeRepo({ logs: [openSession('2026-03-16'), history[0], history[1]], library: sessionLibrary });
   const [, second] = body(await tools.get_current_workout({})).session.exercises;
-  assert.deepEqual(second.lastSession, { date: '2026-03-13', sets: [{ reps: 10, weight: 20 }], isDeload: true });
+  assert.deepEqual(second.lastSession, { date: '2026-03-13', sets: ['10x20'], isDeload: true });
 });
 
 test('get_current_workout: nextTarget stays the same while the sets of the session are logged', async () => {
