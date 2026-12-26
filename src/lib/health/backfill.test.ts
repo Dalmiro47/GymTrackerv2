@@ -13,10 +13,16 @@ import {
   parseActivitySummaryLine,
   parseRecordLine,
   planDay,
+  planCorrection,
   planImportDays,
   rangeDates,
   readGoldenEntries,
   readOwnerUid,
+  correctionLines,
+  parseCorrectGroups,
+  checkCorrectionRange,
+  planCorrectionDays,
+  writeCorrectionDays,
   writeImportDays,
   type DayDoc,
   type DayFile,
@@ -857,14 +863,19 @@ function fakeStore(stored: Record<string, Record<string, unknown>> = {}, errors:
   const writeDb = {
     batch: no,
     doc: (path: string) => ({ path, set: no, update: no, delete: no, create: no, get: no }),
-    runTransaction: async <T,>(fn: (tx: unknown) => Promise<T>): Promise<T> =>
-      fn({
-        get: async (ref: { path: string }) => snapshot(ref.path),
+    runTransaction: async <T,>(fn: (tx: unknown) => Promise<T>): Promise<T> => {
+      const before = writes.length;
+      return fn({
+        get: async (ref: { path: string }) => {
+          if (writes.length > before) throw new Error('a transaction must read before it writes');
+          return snapshot(ref.path);
+        },
         create: (ref: { path: string }, data: Record<string, unknown>) => writes.push({ op: 'create', path: ref.path, data }),
         update: (ref: { path: string }, data: Record<string, unknown>) => writes.push({ op: 'update', path: ref.path, data }),
         set: no,
         delete: no,
-      }),
+      });
+    },
   };
   const planDb = {
     batch: no,
@@ -1001,4 +1012,151 @@ test('plan: an error stops the run with only the error code', async () => {
   assert.ok(result.status === 'stopped');
   assert.deepEqual(result.failed, { date: '2026-03-11', code: '14' });
   assert.ok(!JSON.stringify(result).includes('owner-1'));
+});
+
+// ─── Correction mode ─────────────────────────────────────────────────
+
+const CORRECT_NOW = NOW().getTime();
+const EXPORT_DAY: DayDoc = {
+  date: '2026-03-02',
+  fields: {
+    steps: 9000,
+    activeKcal: 500,
+    hrvMs: 40,
+    sleepMin: 400,
+    weightKg: 82,
+    bodyFatPct: 16,
+    weighInAt: 2000,
+    vo2max: 45,
+    vo2maxAt: 3000,
+  },
+};
+
+test('correct: the group list is parsed; sleep, unknown, repeated and empty names are refused', () => {
+  assert.deepEqual(parseCorrectGroups('steps, vo2max'), { ok: true, groups: ['steps', 'vo2max'] });
+  assert.equal(parseCorrectGroups('steps,activeKcal,restingHr,hrvMs,respRate,weighIn,vo2max').ok, true);
+  for (const text of ['', ',', 'steps,', 'sleepMin', 'sleepWindow', 'sleepStages', 'exerciseMin', 'weightKg', 'Steps', 'steps,steps']) {
+    assert.equal(parseCorrectGroups(text).ok, false, text);
+  }
+});
+
+test('correct: --to must be before Berlin yesterday and the range at most 31 days', () => {
+  assert.deepEqual(checkCorrectionRange('2026-03-01', '2026-03-31', '2026-04-02'), {
+    ok: true,
+    range: { from: '2026-03-01', to: '2026-03-31' },
+  });
+  const errors = (from: string, to: string) => {
+    const check = checkCorrectionRange(from, to, '2026-04-02');
+    return check.ok ? [] : check.errors;
+  };
+  assert.match(errors('2026-03-20', '2026-04-01').join(), /before Berlin yesterday \(2026-04-01\)/);
+  assert.match(errors('2026-02-28', '2026-03-31').join(), /32 days; the most is 31/);
+  assert.match(errors('2026-03-20', '2026-03-10').join(), /is after/);
+  assert.match(errors('2026-03-20', '2026-02-30').join(), /real/);
+});
+
+test('correct: only the named groups that differ are overwritten, with old and new value', () => {
+  const stored = { date: '2026-03-02', steps: 4000, activeKcal: 1, hrvMs: 40 };
+  assert.deepEqual(planCorrection(stored, EXPORT_DAY, ['steps', 'hrvMs'], CORRECT_NOW), {
+    date: '2026-03-02',
+    changes: [{ field: 'steps', old: 4000, value: 9000 }],
+    sentAt: { activitySentAt: CORRECT_NOW },
+    skipped: [],
+  });
+});
+
+test('correct: activity and recovery groups stamp their SentAt, a weigh-in and VO2 max do not', () => {
+  const stored = { activeKcal: 1, hrvMs: 1, weightKg: 1, vo2max: 1 };
+  const plan = planCorrection(stored, EXPORT_DAY, ['activeKcal', 'hrvMs', 'weighIn', 'vo2max'], CORRECT_NOW);
+  assert.deepEqual(plan.sentAt, { activitySentAt: CORRECT_NOW, recoverySentAt: CORRECT_NOW });
+  assert.deepEqual(planCorrection(stored, EXPORT_DAY, ['weighIn', 'vo2max'], CORRECT_NOW).sentAt, {});
+});
+
+test('correct: a group is written whole when one of its fields differs or is missing', () => {
+  const plan = planCorrection({ weightKg: 82, weighInAt: 1000 }, EXPORT_DAY, ['weighIn'], CORRECT_NOW);
+  assert.deepEqual(plan.changes, [
+    { field: 'weightKg', old: 82, value: 82 },
+    { field: 'bodyFatPct', old: undefined, value: 16 },
+    { field: 'weighInAt', old: 1000, value: 2000 },
+  ]);
+  assert.deepEqual(planCorrection({ weightKg: 82, bodyFatPct: 16, weighInAt: 2000 }, EXPORT_DAY, ['weighIn'], CORRECT_NOW).changes, []);
+});
+
+test('correct: a value the export lacks is never deleted or mixed with another weigh-in', () => {
+  const day: DayDoc = { date: '2026-03-02', fields: { weightKg: 82, weighInAt: 2000 } };
+  const stored = { steps: 4000, weightKg: 80, bodyFatPct: 17, weighInAt: 1000 };
+  assert.deepEqual(planCorrection(stored, day, ['steps', 'weighIn'], CORRECT_NOW), {
+    date: '2026-03-02',
+    changes: [],
+    sentAt: {},
+    skipped: [
+      { group: 'steps', reason: 'not_in_export' },
+      { group: 'weighIn', reason: 'partly_in_export' },
+    ],
+  });
+});
+
+test('correct: a missing doc is never created', () => {
+  assert.deepEqual(planCorrection(null, EXPORT_DAY, ['steps'], CORRECT_NOW), {
+    date: '2026-03-02',
+    changes: [],
+    sentAt: {},
+    skipped: [{ group: 'steps', reason: 'no_doc' }],
+  });
+});
+
+test('correct: the lines show date, field, old and new value, times as ISO', () => {
+  const plan = planCorrection({ activeKcal: null, weightKg: 80, weighInAt: 1000 }, EXPORT_DAY, ['activeKcal', 'weighIn', 'respRate'], CORRECT_NOW);
+  assert.deepEqual(correctionLines(plan), [
+    '2026-03-02 activeKcal: null -> 500',
+    '2026-03-02 weightKg: 80 -> 82',
+    '2026-03-02 bodyFatPct: none -> 16',
+    '2026-03-02 weighInAt: 1970-01-01T00:00:01.000Z -> 1970-01-01T00:00:02.000Z',
+    '2026-03-02 respRate: skipped (not_in_export)',
+  ]);
+});
+
+const CORRECT_RANGE: ImportRange = { from: '2026-03-01', to: '2026-03-31' };
+
+test('correct: write updates only the named groups, SentAt and updatedAt; plan gives the same and writes nothing', async () => {
+  const stored = { '2026-03-02': { date: '2026-03-02', steps: 4000, activeKcal: 1 } };
+  const fake = fakeStore(stored);
+  const written = await writeCorrectionDays(writeDeps(fake), CORRECT_RANGE, [EXPORT_DAY], ['steps']);
+  assert.deepEqual(fake.writes, [
+    {
+      op: 'update',
+      path: 'users/owner-1/health/2026-03-02',
+      data: { steps: 9000, activitySentAt: CORRECT_NOW, updatedAt: STAMP },
+    },
+  ]);
+  const planFake = fakeStore(stored);
+  assert.deepEqual(await planCorrectionDays(planDeps(planFake), CORRECT_RANGE, [EXPORT_DAY], ['steps']), written);
+  assert.deepEqual(planFake.writes, []);
+  assert.equal(fake.forbidden() + planFake.forbidden(), 0);
+});
+
+test('correct: a day with no difference, and a day with no doc, get no write', async () => {
+  const same = fakeStore({ '2026-03-02': { steps: 9000 } });
+  await writeCorrectionDays(writeDeps(same), CORRECT_RANGE, [EXPORT_DAY], ['steps']);
+  const missing = fakeStore();
+  await writeCorrectionDays(writeDeps(missing), CORRECT_RANGE, [EXPORT_DAY], ['steps']);
+  assert.deepEqual([...same.writes, ...missing.writes], []);
+});
+
+test('correct: a range that fill-only allows but correction does not refuses before the db is opened', async () => {
+  const fake = fakeStore();
+  const range = { from: '2026-03-20', to: '2026-04-01' };
+  const day = { date: '2026-03-20', fields: { steps: 1 } };
+  assert.deepEqual(await writeCorrectionDays(writeDeps(fake), range, [day], ['steps']), { status: 'refused', reason: 'bad_range' });
+  assert.deepEqual(await planCorrectionDays(planDeps(fake), range, [day], ['steps']), { status: 'refused', reason: 'bad_range' });
+  assert.equal(fake.opened(), 0);
+});
+
+test('correct: an error stops the run with the days done so far and only the code', async () => {
+  const fake = fakeStore({ '2026-03-02': { steps: 1 } }, { '2026-03-05': grpcError(14) });
+  const days = [EXPORT_DAY, { date: '2026-03-05', fields: { steps: 1 } }];
+  const result = await writeCorrectionDays(writeDeps(fake), CORRECT_RANGE, days, ['steps']);
+  assert.equal(result.status, 'stopped');
+  assert.deepEqual(result.status === 'stopped' && result.failed, { date: '2026-03-05', code: '14' });
+  assert.deepEqual(result.status === 'stopped' && result.plans.map(p => p.date), ['2026-03-02']);
 });

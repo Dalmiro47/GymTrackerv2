@@ -37,12 +37,22 @@
 //    line with \n escapes). Never prints the uid, a credential, a value or a Firestore
 //    error message (it can hold the path).
 //
+// Correction (only with --plan or --write): --correct <groups>, a comma list of steps,
+// activeKcal, restingHr, hrvMs, respRate, weighIn, vo2max. It OVERWRITES the named
+// groups whose value in the day files differs from the stored one, and fills nothing
+// else. --to must be before Berlin yesterday and the range at most 31 days. It prints
+// date, field, old and new value (the one exception to "never prints a value"): run
+// --plan first and keep its output, it is the only record of the old values.
+//      npm run health:import -- --plan --correct steps,weighIn --days <days folder> --expect-days <n> --from <day> --to <day>
+//
 // Every path must be outside the repo: health values never enter it.
 import { createReadStream, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import type { BuiltDay, DayDoc, HealthRecord, ImportRange, ImportRunResult, RangeCheck } from '../../src/lib/health/backfill';
+import type {
+  BuiltDay, CorrectGroup, CorrectionPlan, DayDoc, HealthRecord, ImportRange, ImportRunResult, RangeCheck,
+} from '../../src/lib/health/backfill';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 // The repo has no "type": "module", so tsx loads the .ts modules as CommonJS, whose
@@ -54,18 +64,23 @@ const load = async <T,>(rel: string): Promise<T> => {
 const {
   STAGE_FIELDS,
   buildDay,
+  checkCorrectionRange,
   checkDayFiles,
   checkGolden,
   checkImportRange,
   compareExerciseMin,
+  correctionLines,
   exportDayOf,
   indexByBerlinDay,
   isInRange,
   parseActivitySummaryLine,
+  parseCorrectGroups,
   parseRecordLine,
+  planCorrectionDays,
   planImportDays,
   rangeDates,
   readGoldenEntries,
+  writeCorrectionDays,
   writeImportDays,
 } = await load<typeof import('../../src/lib/health/backfill')>('src/lib/health/backfill.ts');
 const { addDays, berlinMidnightMs, berlinYmd } = await load<typeof import('../../src/lib/mcp/week')>('src/lib/mcp/week.ts');
@@ -84,13 +99,13 @@ function fail(message: string): never {
 
 // ─── Arguments ───────────────────────────────────────────────────────
 
-const VALUE_OPTIONS = ['--export', '--out', '--golden', '--verify-days', '--days', '--expect-days', '--from', '--to'];
+const VALUE_OPTIONS = ['--export', '--out', '--golden', '--verify-days', '--days', '--expect-days', '--from', '--to', '--correct'];
 const FLAG_OPTIONS = ['--write', '--plan'];
 const MODES = {
   dryRun: ['--export', '--out', '--golden', '--from', '--to'],
   verify: ['--verify-days', '--expect-days', '--from', '--to'],
-  plan: ['--plan', '--days', '--expect-days', '--from', '--to'],
-  write: ['--write', '--days', '--expect-days', '--from', '--to'],
+  plan: ['--plan', '--days', '--expect-days', '--from', '--to', '--correct'],
+  write: ['--write', '--days', '--expect-days', '--from', '--to', '--correct'],
 };
 const MODE_NAMES = { dryRun: 'a dry run', verify: '--verify-days', plan: '--plan', write: '--write' };
 
@@ -113,6 +128,15 @@ if (opts.has('--write') && opts.has('--plan')) fail('--write and --plan cannot b
 const mode = opts.has('--write') ? 'write' : opts.has('--plan') ? 'plan' : opts.has('--verify-days') ? 'verify' : 'dryRun';
 const strays = [...opts.keys()].filter(name => !MODES[mode].includes(name));
 if (strays.length > 0) fail(`${strays.join(', ')} cannot be used with ${MODE_NAMES[mode]}`);
+
+/** The groups of --correct, or null for the normal fill-only plan and write. */
+function readCorrect(): CorrectGroup[] | null {
+  const text = opts.get('--correct');
+  if (text === undefined) return null;
+  const parsed = parseCorrectGroups(text);
+  return parsed.ok ? parsed.groups : fail(parsed.error);
+}
+const correct = readCorrect();
 
 const insideRepo = (p: string) => {
   const rel = path.relative(REPO, path.resolve(p));
@@ -185,8 +209,19 @@ function printPlans(result: Extract<ImportRunResult, { plans: unknown }>, wouldP
   );
 }
 
+/** Prints every corrected field with its old and new value, the skipped groups and the totals. */
+function printCorrections(result: Extract<ImportRunResult<CorrectionPlan>, { plans: unknown }>, wouldPrefix: string) {
+  for (const plan of result.plans) for (const text of correctionLines(plan)) console.log(`  ${text}`);
+  const corrected = result.plans.filter(plan => plan.changes.length > 0).length;
+  const skipped = result.plans.reduce((n, plan) => n + plan.skipped.length, 0);
+  console.log(
+    `health-backfill: ${wouldPrefix}corrected ${corrected}, unchanged ${result.plans.length - corrected} days; skipped groups: ${skipped}`,
+  );
+}
+
 if (mode === 'plan' || mode === 'write') {
-  const range = rangeOrFail(checkImportRange(required('--from'), required('--to'), today));
+  const checkRange = correct ? checkCorrectionRange : checkImportRange;
+  const range = rangeOrFail(checkRange(required('--from'), required('--to'), today));
   const days = readReviewedDays('--days', range);
   const envPath = path.join(REPO, '.env.local');
   if (!existsSync(envPath)) fail('.env.local not found in the repo root');
@@ -200,29 +235,39 @@ if (mode === 'plan' || mode === 'write') {
   const admin = await load<typeof import('../../src/lib/firebaseAdmin')>('src/lib/firebaseAdmin.ts');
   const base = { env: { MCP_OWNER_UID: readEnv('MCP_OWNER_UID') }, isAdminConfigured: admin.isAdminConfigured };
 
-  let result: ImportRunResult;
-  if (mode === 'plan') {
-    console.log(`health-backfill: planning ${days.length} days, ${rangeOf(days)}, read only (get)...`);
-    result = await planImportDays({ ...base, db: () => admin.adminDb() }, range, days);
-  } else {
+  const planDeps = { ...base, db: () => admin.adminDb() };
+  const writeDeps = async () => {
     const { FieldValue } = await import('firebase-admin/firestore');
-    console.log(`health-backfill: writing ${days.length} days, ${rangeOf(days)}, fill only...`);
-    result = await writeImportDays(
-      { ...base, db: () => admin.adminDb(), serverTimestamp: () => FieldValue.serverTimestamp() },
-      range,
-      days,
-    );
+    return { ...planDeps, serverTimestamp: () => FieldValue.serverTimestamp() };
+  };
+  const wouldPrefix = mode === 'plan' ? 'would be ' : '';
+  const overwrite = correct && `CORRECT (overwrite) ${correct.join(', ')}`;
+  if (mode === 'plan') console.log(`health-backfill: planning ${days.length} days, ${rangeOf(days)}, read only (get)${overwrite ? `, ${overwrite}` : ''}...`);
+  else console.log(`health-backfill: writing ${days.length} days, ${rangeOf(days)}, ${overwrite ?? 'fill only'}...`);
+
+  let result: ImportRunResult | ImportRunResult<CorrectionPlan>;
+  if (correct) {
+    const corrected =
+      mode === 'plan'
+        ? await planCorrectionDays(planDeps, range, days, correct)
+        : await writeCorrectionDays(await writeDeps(), range, days, correct);
+    if (corrected.status !== 'refused') printCorrections(corrected, wouldPrefix);
+    result = corrected;
+  } else {
+    const filled =
+      mode === 'plan' ? await planImportDays(planDeps, range, days) : await writeImportDays(await writeDeps(), range, days);
+    if (filled.status !== 'refused') printPlans(filled, wouldPrefix);
+    result = filled;
   }
   if (result.status === 'refused') {
     const why = {
       owner_config: 'MCP_OWNER_UID is missing or not one path segment in .env.local',
       admin_config: 'the Admin SDK is not configured (FIREBASE_CLIENT_EMAIL, FIREBASE_PRIVATE_KEY, NEXT_PUBLIC_FIREBASE_PROJECT_ID)',
-      bad_range: 'the range is not valid (--to must be before Berlin today)',
+      bad_range: `the range is not valid (--to must be before Berlin ${correct ? 'yesterday' : 'today'})`,
       bad_day: 'a day failed the checks',
     }[result.reason];
     fail(`refused, nothing was ${mode === 'plan' ? 'read' : 'written'}: ${why}`);
   }
-  printPlans(result, mode === 'plan' ? 'would be ' : '');
   if (result.status === 'stopped' && result.failed) {
     console.error(`health-backfill: STOPPED at ${result.failed.date}, error code ${result.failed.code}`);
     console.error(`health-backfill: days done before it: ${result.plans.map(p => p.date).join(', ') || 'none'}`);

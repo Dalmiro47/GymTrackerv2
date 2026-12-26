@@ -14,7 +14,7 @@ npm run build      # Production build
 npm run lint       # Next.js ESLint
 npm run typecheck  # TypeScript check, no emit
 npm run coach:eval -- [caseFilter] [--repeat=N] [--no-explain]   # Exercise-coach eval (real Groq calls, costs credit)
-npm run health:import -- --export <export.xml> --out <dir> --from <day> --to <day> [--golden <json>]   # Apple Health importer, dry run; --verify-days, --plan and --write (owner only) in the script header
+npm run health:import -- --export <export.xml> --out <dir> --from <day> --to <day> [--golden <json>]   # Apple Health importer, dry run; --verify-days, --plan, --write and --correct <groups> (owner only) in the script header
 firebase deploy --only firestore:rules   # Owner only, from their own terminal (see Destructive or irreversible operations)
 ```
 
@@ -31,11 +31,11 @@ Tests: `npm test` (node:test through tsx; no env file, no network). Tests cover 
 - `OPEN_ROUTER_API_KEY`: DEV-ONLY, used by `npm run coach:eval` for the judges; the app never reads it, so do not add it to Vercel
 - `FIREBASE_CLIENT_EMAIL` / `FIREBASE_PRIVATE_KEY`: service account (Admin SDK): the daily AI quota counter, the MCP server, the health ingest and the health importer. Absent = the app runs but limits are silently unenforced; `isAdminConfigured()` reports it and `/admin` shows a banner
 - `MCP_ACCESS_KEY` / `MCP_OWNER_UID`: server-only, for the MCP endpoint; either one absent = every MCP request answers 401
-- `HEALTH_INGEST_KEY`: server-only, at least 32 chars, separate from `MCP_ACCESS_KEY`; sent in the `x-ingest-key` header to the health ingest route, which uses the same `MCP_OWNER_UID`. Absent = every ingest request answers 401
+- `HEALTH_INGEST_KEY`: server-only, at least 32 chars, separate from `MCP_ACCESS_KEY`; sent in the `x-ingest-key` header to the two health routes (ingest and config), which use the same `MCP_OWNER_UID`. Absent = every request to them answers 401
 
 ## Map
 
-Next.js 15 App Router; Firebase is the sole backend, with no custom API server for data. API routes exist only for the AI coach (`/api/coach/*`), the MCP server (`/api/mcp/*`) and the health ingest (`/api/health/ingest`).
+Next.js 15 App Router; Firebase is the sole backend, with no custom API server for data. API routes exist only for the AI coach (`/api/coach/*`), the MCP server (`/api/mcp/*`) and the health sync (`/api/health/ingest`, `/api/health/config`).
 
 - Protected routes (auth-guarded via `src/hooks/use-require-auth.ts`): `src/app/(app)/`: `admin/`, `dashboard/`, `exercises/`, `log/`, `profile/`, `routines/`, `settings/profile/`
 - Public auth page: `src/app/login/`
@@ -52,8 +52,9 @@ Next.js 15 App Router; Firebase is the sole backend, with no custom API server f
 - MCP server (owner's data, Admin SDK; 10 read tools, 20 write tools, 30 in total): `src/app/api/mcp/[key]/route.ts`, `src/lib/mcp/` (`auth.ts`, `repo.server.ts` reads, `repo.write.server.ts` writes, `tools.read.ts`, `tools.write.ts`, `week.ts` Berlin date and ISO week, `schedule.ts` schedule items and window, `trainingSummary.ts` training weeks and deload signal, `server.ts`); tests `*.test.ts` beside each module, run with `npm test`
 - Doc builders shared by the app services and the MCP write tools: `src/lib/routineDoc.ts`, `src/lib/exerciseDoc.ts`, `src/lib/routineHistoryPlan.ts`, `src/lib/workoutLogDoc.ts` (log shape), `src/lib/performanceEntryPlan.ts` (last sets, PR, PR rescan)
 - Progression engine (pure; MCP tools only, the app's cues stay in `repGoal.ts` and `progression.ts`): `src/lib/nextTarget.ts`
-- Health ingest (iOS Shortcut posts Apple Health and scale values; Admin SDK, one merge batch per request; read by the MCP tool `get_health`, no app UI yet): `src/app/api/health/ingest/route.ts`, `src/lib/health/` (`ingest.ts` pure parsing, field ranges and rounding; `handler.ts` auth, limits, write); tests beside each module
-- Health importer (run by hand every few weeks, Apple Health export to `health` days for `--from`..`--to`, fill only: creates a missing day, fills only the field groups a day lacks, never overwrites; adds the sleep stages and `exerciseMin`; uid from `MCP_OWNER_UID`): `scripts/health-backfill/run.mts`, `src/lib/health/backfill.ts` (pure; tests beside it)
+- Health ingest (iOS Shortcut posts Apple Health and scale values; Admin SDK, one transaction per request: days and status; the values are read by the MCP tool `get_health`, no app UI yet): `src/app/api/health/ingest/route.ts`, `src/lib/health/` (`ingest.ts` pure parsing, field ranges, rounding and the write plan that protects past days; `handler.ts` auth, limits, transaction, both routes); tests beside each module. The payload contract is in `README.md`
+- Health sync config (what the Shortcut should send now): `src/app/api/health/config/route.ts`, `src/lib/health/config.ts` (pure, shared with the client: groups, defaults, `due`, `days`, status), card for the admin uid on `/settings/profile`: `src/components/health/HealthSyncCard.tsx`, `src/services/healthSyncService.ts`
+- Health importer (run by hand every few weeks, Apple Health export to `health` days for `--from`..`--to`, fill only: creates a missing day, fills only the field groups a day lacks, never overwrites; adds the sleep stages and `exerciseMin`; uid from `MCP_OWNER_UID`; the explicit `--correct` mode is the only one that overwrites): `scripts/health-backfill/run.mts`, `src/lib/health/backfill.ts` (pure; tests beside it)
 - Daily quota: `src/lib/usageQuota.ts`, `src/lib/limits.ts`, `src/lib/firebaseAdmin.ts`
 - Language state (`LanguageProvider`, `gt-lang` mirror, `<html lang>`; set from `UserNav`, or `LanguageToggle` on `/login`): `src/contexts/LanguageContext.tsx`
 - Dictionaries: `src/i18n/en.ts` (source of truth), `src/i18n/es.ts`; display helpers and `detectLanguage()`: `src/i18n/index.ts`
@@ -77,7 +78,9 @@ users/{userId}/
   performanceEntries/{exerciseId} # PRs & last performance
   routineHistory/{routineId_epochMs} # Routine change snapshots (flat; outlives deleted routines)
   schedule/{YYYY-MM-DD}   # Scheduled items of a day; only the MCP writes it today (no app UI yet)
-  health/{YYYY-MM-DD}     # Apple Health + scale values of a Berlin day; /api/health/ingest writes it (plus the health importer, fill only)
+  health/{YYYY-MM-DD}     # Apple Health + scale values of a Berlin day; /api/health/ingest writes it (plus the health importer)
+  healthSync/config       # Remote sync config; the settings card writes it, missing or invalid fields mean the defaults
+  healthSync/status       # Last success and drops per group, last error; /api/health/ingest writes it, never health values
   stats/usage             # Daily AI quota: client read-only, Admin SDK writes
 feedback/{docId}          # Top-level: anyone signed in may create, only the admin reads
 ```
@@ -94,6 +97,7 @@ feedback/{docId}          # Top-level: anyone signed in may create, only the adm
 - **deload**: a session at reduced weight and set count, or a comeback session after a break (marked with the MCP tool `set_log_deload`), signalled by `--warning`. It never backs a last performance or a PR.
 - **valid session**: a session of an exercise that the progression engine counts: performed, not a deload, at least one set with reps, not before `progressionSince`. Only the best one of a day counts.
 - **schedule**: what the owner intends to do on a day (`users/{uid}/schedule/{date}`: routine, activity or rest items). Never call it a plan: "planned" is a log status (saved, not lifted).
+- **SentAt**: `activitySentAt` / `recoverySentAt` on a `health` day: server time of the last send that carried every stored field of the group. Before the Berlin midnight that ends the day = the day is **open** (its values are partial and may be overwritten); later or absent = protected.
 - **coach modes**: `ChatMode`: `log-day`, `routine-review`, `dashboard`, `exercise-library`.
 - **nav title**: `NavItem.title` is a translation key, not display text.
 
@@ -149,6 +153,8 @@ feedback/{docId}          # Top-level: anyone signed in may create, only the adm
 - An MCP write does not reach an open app: `sessionCache` keeps routines and exercises per session, so the app shows old data until a reload (or the 5-min TTL), and a save from a stale routine editor overwrites the MCP change. A save from a stale exercise dialog overwrites the three text fields and the warmup template; `loadIncrementKg` and `dumbbellLoad` survive.
 - MCP workout session (`start_workout`, `log_set`, `finish_workout`, `get_current_workout`): the open one is the newest open session of today, else of yesterday. `start_workout` refuses in this order: `session_open`, the day limit (`log_exists`), then a routine that already has a session today (`routine_done_today`, unless `repeat: true`). The log gets `sessionOpen`, `startedAt` (epoch ms), `coachNotes` and `duration` (whole minutes), which an app save keeps (merge; `workoutLogDoc.ts` leaves an absent `duration` out and must never clear it). A save from a `/log` page opened before the session writes its old `exercises` over the sets the MCP logged; the performance entries are not rolled back. Reload the page first.
 - MCP session edits (`add_workout_exercise`, `remove_workout_exercise`, `replace_workout_exercise`, `reorder_workout_exercises`, `remove_last_set`, `repeat_last`) act on the open log only. When an exercise leaves the log, or `remove_last_set` reaches zero sets, `planEntryRevert` restores what that session stamped in the performance entry from the OTHER logs (the entry keeps no previous value); with no other log it writes `[]` and `null`, never a delete. An app remove-and-save does not revert (stale PR until a recheck). Removing a group member sets the rest of its chunk to `setStructureOverride: 'normal'` in the log only; `sameGroups` refuses a change that splits a group or re-pairs it, which `newIncompleteRuns` alone misses (`reorder_routine_exercises` uses it too).
+- Firestore `set` with merge REPLACES a stored map when the new value is an empty map: leave the key out instead (`buildStatusUpdate` returns no empty `lastSuccessAt`).
+- The settings card writes `users/{signed-in uid}/healthSync`, the routes read `users/{MCP_OWNER_UID}/healthSync`: if the two uids ever differ, the card saves without effect.
 - `set_log_deload` needs a `sessionId` only on a day with several sessions (else `ambiguous_session`). It writes only `isDeload` and `deloadApplied` (both the same value) and never `deloadParams`: params mean "the app reduced these sets", so an unmark is refused when they exist (the MCP and the app's Deload toggle both refuse), and an app save must not add them to a log that is already applied (`useTrainingLog.saveCurrentLog`). A mark with no other lifted session leaves the performance entry as stored, so that deload can keep the PR until a recheck. A save from a `/log` page opened before the mark undoes it.
 - `coachTarget` on an exercise expires on read (no cleanup write): it ends once a performed session after its `basedOnLogId` exists (without one: after the first session of `basedOnDate`), a deload included. `get_current_workout` looks only at sessions before the open one, so it stays while sets are logged; `get_training_summary` looks at all logs up to today. `set_coach_target` never sets `userEdited`.
 - A performance entry date is the LOCAL midnight of the log day (`parseISO` in the browser); the MCP uses `berlinMidnightMs`, never UTC midnight, or a same-day app save stops refreshing `lastPerformedSets`.

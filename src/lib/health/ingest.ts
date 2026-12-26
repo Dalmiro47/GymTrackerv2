@@ -1,12 +1,14 @@
 // server-only: src/lib/health/ingest.ts
 // Pure parsing and validation of the health payload an iOS Shortcut posts to
-// /api/health/ingest. No Firebase import: the handler writes what this returns.
+// /api/health/ingest, and the plan of what to write over the stored days. No Firebase
+// import: the handler reads the stored days and writes what this returns.
 //
 // Rules: "" or a missing value means "do not write that field" (never null, never a
 // delete). A value that does not parse or is out of range drops that field only and
 // is reported. A day block is accepted only for today or yesterday in Berlin; a
 // weigh-in or a VO2 max sample goes to the Berlin day of its `at`, up to 30 days back.
 // The sleep window of last night is read from the `today` block only, both times or none.
+// An entry of `days` holds activity and recovery values only, for today and the 6 days before.
 import { addDays, berlinMidnightMs, berlinYmd, isRealYmd } from '../mcp/week';
 
 export type HealthFields = {
@@ -41,7 +43,9 @@ export type DropReason =
   | 'invalid_at'
   | 'at_out_of_window'
   | 'missing_pair'
-  | 'bad_sleep_window';
+  | 'bad_sleep_window'
+  | 'group_disabled'
+  | 'too_many_entries';
 
 export type Dropped = { field: string; reason: DropReason };
 
@@ -51,6 +55,17 @@ export type ParsedHealth = {
   dropped: Dropped[];
 };
 
+/** The accepted fields of one payload block, for one Berlin day. Never empty. */
+export type HealthEntry = {
+  source: 'today' | 'yesterday' | 'days' | 'weighIn' | 'vo2max';
+  date: string;
+  fields: HealthFields;
+};
+
+export type ParsedEntries = { entries: HealthEntry[]; dropped: Dropped[] };
+
+/** The most entries `days` may hold, and its window in Berlin days, today included. */
+export const MAX_DAY_ENTRIES = 7;
 /** How far back a weigh-in may be, in days. */
 export const WEIGH_IN_MAX_AGE_DAYS = 30;
 /** Clock skew allowed for a weigh-in in the future. */
@@ -77,6 +92,9 @@ const DAY_RULES = {
   respRate: { decimals: 1, min: 4, max: 40 },
   sleepMin: { decimals: 0, min: 0, max: 1440, zeroIsEmpty: true },
 } satisfies Record<string, Rule>;
+
+/** What an entry of `days` may hold: the day fields without sleep. */
+const { sleepMin: _sleepMin, ...DAYS_ENTRY_RULES } = DAY_RULES;
 
 const WEIGH_IN_RULES = {
   weightKg: { decimals: 2, min: 30, max: 250 },
@@ -143,23 +161,31 @@ function sleepBounds(ymd: string) {
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
-/** Reads the fields of `rules` from `block` into `out`, reporting each drop under `prefix`. */
+/**
+ * Reads the fields of `rules` from `block` into `out`, reporting each drop under `prefix`.
+ * A value sent for a field that is not enabled is dropped as group_disabled, valid or not.
+ */
 function readFields(
   block: Record<string, unknown>,
   rules: Record<string, Rule>,
   prefix: string,
   out: Record<string, number>,
   dropped: Dropped[],
+  enabled: (name: string) => boolean,
 ) {
   for (const [name, rule] of Object.entries(rules)) {
     const parsed = readNumber(block[name]);
     if (parsed.kind === 'empty') continue;
+    const value = parsed.kind === 'ok' ? round(parsed.value, rule.decimals) : NaN;
+    if (rule.zeroIsEmpty && value === 0) continue;
+    if (!enabled(name)) {
+      dropped.push({ field: `${prefix}.${name}`, reason: 'group_disabled' });
+      continue;
+    }
     if (parsed.kind === 'bad') {
       dropped.push({ field: `${prefix}.${name}`, reason: 'not_a_number' });
       continue;
     }
-    const value = round(parsed.value, rule.decimals);
-    if (rule.zeroIsEmpty && value === 0) continue;
     if (value < rule.min || value > rule.max) {
       dropped.push({ field: `${prefix}.${name}`, reason: 'out_of_range' });
       continue;
@@ -170,46 +196,50 @@ function readFields(
 
 /**
  * Parses an already-decoded payload object (the handler checks JSON, size and `v`).
- * Unknown keys and `sentAt` are ignored. `now` decides today in Berlin.
+ * Unknown keys and `sentAt` are ignored. `now` decides today in Berlin. A field that
+ * `isEnabled` refuses is dropped as group_disabled; by default every field is enabled.
  */
-export function parseHealthPayload(payload: Record<string, unknown>, now: Date): ParsedHealth {
+export function parseHealthEntries(
+  payload: Record<string, unknown>,
+  now: Date,
+  isEnabled: (field: keyof HealthFields) => boolean = () => true,
+): ParsedEntries {
   const today = berlinYmd(now);
   const yesterday = addDays(today, -1);
-  const days: Record<string, HealthFields> = {};
+  const entries: HealthEntry[] = [];
   const dropped: Dropped[] = [];
   const seen = new Set<string>();
 
-  const addToDay = (date: string, fields: Record<string, number>) => {
-    if (Object.keys(fields).length === 0) return;
-    days[date] = { ...days[date], ...fields };
+  const addEntry = (source: HealthEntry['source'], date: string, fields: Record<string, number>) => {
+    if (Object.keys(fields).length > 0) entries.push({ source, date, fields });
   };
 
-  // `today` first, so it wins when both blocks name the same date.
-  for (const key of ['today', 'yesterday'] as const) {
-    const block = payload[key];
-    if (block === undefined || block === null) continue;
-    if (!isObject(block)) {
-      dropped.push({ field: key, reason: 'invalid_block' });
-      continue;
-    }
+  /** One block of day values. `path` names it in `dropped`; `oldest` is the first day it may hold. */
+  const readDayBlock = (source: 'today' | 'yesterday' | 'days', path: string, block: unknown, oldest: string) => {
+    if (block === undefined || block === null) return;
+    const drop = (field: string, reason: DropReason) => void dropped.push({ field, reason });
+    if (!isObject(block)) return drop(path, 'invalid_block');
     const date = block.date;
-    if (!isRealYmd(date)) {
-      dropped.push({ field: `${key}.date`, reason: 'invalid_date' });
-      continue;
-    }
-    if (date !== today && date !== yesterday) {
-      dropped.push({ field: `${key}.date`, reason: 'date_out_of_window' });
-      continue;
-    }
-    if (seen.has(date)) {
-      dropped.push({ field: `${key}.date`, reason: 'duplicate_date' });
-      continue;
-    }
+    if (!isRealYmd(date)) return drop(`${path}.date`, 'invalid_date');
+    if (date < oldest || date > today) return drop(`${path}.date`, 'date_out_of_window');
+    if (seen.has(date)) return drop(`${path}.date`, 'duplicate_date');
     seen.add(date);
     const fields: Record<string, number> = {};
-    readFields(block, DAY_RULES, key, fields, dropped);
-    if (key === 'today') readSleepWindow(block, date, fields);
-    addToDay(date, fields);
+    const rules = source === 'days' ? DAYS_ENTRY_RULES : DAY_RULES;
+    readFields(block, rules, path, fields, dropped, name => isEnabled(name as keyof typeof DAY_RULES));
+    if (source === 'today') readSleepWindow(block, date, fields);
+    addEntry(source, date, fields);
+  };
+
+  // The first block that names a date wins: today, yesterday, then `days` in order.
+  readDayBlock('today', 'today', payload.today, yesterday);
+  readDayBlock('yesterday', 'yesterday', payload.yesterday, yesterday);
+  const list = payload.days;
+  if (Array.isArray(list)) {
+    if (list.length > MAX_DAY_ENTRIES) dropped.push({ field: 'days', reason: 'too_many_entries' });
+    else list.forEach((block, i) => readDayBlock('days', `days[${i}]`, block, addDays(today, 1 - MAX_DAY_ENTRIES)));
+  } else if (list !== undefined && list !== null) {
+    dropped.push({ field: 'days', reason: 'invalid_block' });
   }
 
   /** Both sleep times or none; any failure drops both with the same reason. */
@@ -220,6 +250,7 @@ export function parseHealthPayload(payload: Record<string, unknown>, now: Date):
       dropped.push({ field: 'today.sleepStart', reason }, { field: 'today.sleepEnd', reason });
     };
     if (start.kind === 'empty' && end.kind === 'empty') return;
+    if (!isEnabled('sleepStartAt')) return dropBoth('group_disabled');
     if (start.kind === 'empty' || end.kind === 'empty') return dropBoth('missing_pair');
     if (start.kind === 'bad' || end.kind === 'bad') return dropBoth('invalid_at');
     const bounds = sleepBounds(date);
@@ -242,7 +273,12 @@ export function parseHealthPayload(payload: Record<string, unknown>, now: Date):
    * Writes `fields` plus `atField` to the Berlin day of `block.at`, from 30 days back
    * to a few minutes ahead. Shared by the weigh-in and VO2 max blocks.
    */
-  const addByAt = (block: Record<string, unknown>, prefix: string, fields: Record<string, number>, atField: string) => {
+  const addByAt = (
+    block: Record<string, unknown>,
+    prefix: 'weighIn' | 'vo2max',
+    fields: Record<string, number>,
+    atField: string,
+  ) => {
     if (Object.keys(fields).length === 0) return;
     const at = readInstant(block.at);
     if (at.kind === 'empty') {
@@ -255,7 +291,7 @@ export function parseHealthPayload(payload: Record<string, unknown>, now: Date):
       if (date < oldest || date > today || at.ms > now.getTime() + FUTURE_SKEW_MS) {
         dropped.push({ field: `${prefix}.at`, reason: 'at_out_of_window' });
       } else {
-        addToDay(date, { ...fields, [atField]: at.ms });
+        addEntry(prefix, date, { ...fields, [atField]: at.ms });
       }
     }
   };
@@ -266,7 +302,9 @@ export function parseHealthPayload(payload: Record<string, unknown>, now: Date):
       dropped.push({ field: 'weighIn', reason: 'invalid_block' });
     } else {
       const fields: Record<string, number> = {};
-      readFields(weighIn, WEIGH_IN_RULES, 'weighIn', fields, dropped);
+      readFields(weighIn, WEIGH_IN_RULES, 'weighIn', fields, dropped, name =>
+        isEnabled(name as keyof typeof WEIGH_IN_RULES),
+      );
       addByAt(weighIn, 'weighIn', fields, 'weighInAt');
     }
   }
@@ -277,10 +315,96 @@ export function parseHealthPayload(payload: Record<string, unknown>, now: Date):
       dropped.push({ field: 'vo2max', reason: 'invalid_block' });
     } else {
       const read: Record<string, number> = {};
-      readFields(vo2max, VO2MAX_RULES, 'vo2max', read, dropped);
+      readFields(vo2max, VO2MAX_RULES, 'vo2max', read, dropped, () => isEnabled('vo2max'));
       addByAt(vo2max, 'vo2max', read.value === undefined ? {} : { vo2max: read.value }, 'vo2maxAt');
     }
   }
 
+  return { entries, dropped };
+}
+
+/** `parseHealthEntries` with every field enabled, merged per Berlin day. */
+export function parseHealthPayload(payload: Record<string, unknown>, now: Date): ParsedHealth {
+  const { entries, dropped } = parseHealthEntries(payload, now);
+  const days: Record<string, HealthFields> = {};
+  for (const { date, fields } of entries) days[date] = { ...days[date], ...fields };
   return { days, dropped };
+}
+
+// ─── Write plan ──────────────────────────────────────────────────────
+
+/**
+ * The groups that carry a `SentAt` (server time of the last send, epoch ms) on the day
+ * doc, with the fields a day block can send. VO2 max is not one: it has its own block.
+ */
+export const SENT_AT_GROUPS = [
+  { sentAt: 'activitySentAt', fields: ['steps', 'activeKcal'] },
+  { sentAt: 'recoverySentAt', fields: ['restingHr', 'hrvMs', 'respRate'] },
+] as const;
+
+type StoredDay = Record<string, unknown>;
+
+/** True when the doc has the key, whatever its value. */
+const has = (doc: StoredDay, field: string) => Object.prototype.hasOwnProperty.call(doc, field);
+
+/** The days before today in `entries`: the ones `planDayWrites` needs the stored doc of. */
+export function datesToRead(entries: readonly HealthEntry[], now: Date): string[] {
+  const today = berlinYmd(now);
+  return [...new Set(entries.map(entry => entry.date))].filter(date => date < today);
+}
+
+/**
+ * What to merge into each day doc. A date with nothing to write is absent.
+ *
+ * Today and yesterday: last write wins. On a day before yesterday a value never replaces
+ * a stored one, except an activity or recovery value of a group whose SentAt is before
+ * the Berlin midnight that ends the day: the day was still open then, so the stored value
+ * is partial. A day with no SentAt (the importer, old data) is kept. A weigh-in or VO2 max
+ * is written there whole, or not at all when the doc has any of its fields.
+ *
+ * SentAt always moves today. On any earlier day, yesterday included, it moves only when
+ * the entry carried every stored field of the group: a field that was not sent can then
+ * still be completed.
+ */
+export function planDayWrites(
+  entries: readonly HealthEntry[],
+  stored: Record<string, StoredDay | undefined>,
+  now: Date,
+): Record<string, Record<string, number>> {
+  const today = berlinYmd(now);
+  const yesterday = addDays(today, -1);
+  const plan: Record<string, Record<string, number>> = {};
+
+  for (const { source, date, fields } of entries) {
+    const values = fields as Record<string, number>;
+    const doc = stored[date] ?? {};
+    const isProtected = date < yesterday;
+    const update: Record<string, number> = {};
+
+    if (!isProtected) {
+      Object.assign(update, values);
+    } else if (source === 'weighIn' || source === 'vo2max') {
+      const block = source === 'weighIn' ? ['weightKg', 'bodyFatPct', 'weighInAt'] : ['vo2max', 'vo2maxAt'];
+      if (!block.some(field => has(doc, field))) Object.assign(update, values);
+    }
+
+    // The weigh-in and VO2 max blocks hold none of these fields, so they never stamp.
+    const dayEnd = berlinMidnightMs(addDays(date, 1));
+    for (const group of SENT_AT_GROUPS) {
+      if (isProtected) {
+        const sentAt = doc[group.sentAt];
+        const open = typeof sentAt === 'number' && sentAt < dayEnd;
+        for (const field of group.fields) {
+          if (has(values, field) && (open || !has(doc, field))) update[field] = values[field];
+        }
+      }
+      const writes = group.fields.some(field => has(update, field));
+      const carriesAll = group.fields.every(field => has(values, field) || !has(doc, field));
+      if (writes && (date === today || carriesAll)) update[group.sentAt] = now.getTime();
+    }
+
+    // The blocks of one date never share a field: a date has one day block.
+    if (Object.keys(update).length > 0) plan[date] = { ...plan[date], ...update };
+  }
+  return plan;
 }

@@ -7,9 +7,11 @@ import { doc, getDoc } from 'firebase/firestore';
 import type { UserProfile } from '@/lib/types.gym';
 import { Loader2 } from 'lucide-react';
 import { CoachProfileForm } from '@/components/coach/CoachProfileForm';
+import { HealthSyncCard } from '@/components/health/HealthSyncCard';
 import { PageHeader } from '@/components/PageHeader';
 import { useToast } from '@/hooks/use-toast';
 import { friendlyErrorMessage } from '@/lib/errorMessages';
+import { isAdminUid } from '@/lib/adminConfig';
 
 export default function SettingsProfilePage() {
   const { user, isLoading } = useAuth();
@@ -64,6 +66,7 @@ export default function SettingsProfilePage() {
         description={t('profile.description')}
       />
       <CoachProfileForm initial={profile} title={title} />
+      {user && isAdminUid(user.id) && <HealthSyncCard uid={user.id} />}
     </div>
   );
 }
