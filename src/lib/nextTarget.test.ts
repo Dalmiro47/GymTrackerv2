@@ -211,3 +211,69 @@ test('readCoachTarget: a stored value that is not a full target is no target', (
     assert.equal(readCoachTarget(bad), null);
   }
 });
+
+// ─── Several sessions on one day ─────────────────────────────────────
+
+/** Stored logs of one exercise, one per [id, reps, weight, extra]; the date is the day of the id. */
+const stored = (...rows: Array<[string, number[], number, Record<string, unknown>?]>) =>
+  rows.map(([id, reps, weight, over]) => ({
+    id, date: id.slice(0, 10), exercises: [{ exerciseId: 'row', performed: true, sets: reps.map(r => ({ reps: r, weight })) }], ...over,
+  }));
+const fromLogs = (logs: Record<string, unknown>[], over: Partial<ProgressInput> = {}) =>
+  planProgress({ sessions: exerciseSessions(logs, 'row'), range: { min: 8, max: 12 }, loadIncrementKg: 2.5, ...over });
+
+test('exerciseSessions: the sessions of one day are ordered by their number', () => {
+  const logs = stored(['2027-01-02_3', [10], 40], ['2027-01-02', [8], 40], ['2027-01-02_2', [9], 40], ['2027-01-01', [7], 40]);
+  assert.deepEqual(exerciseSessions(logs, 'row').map(s => s.sets[0].reps), [7, 8, 9, 10]);
+});
+
+test('one session per day counts: 12/12 then 9/8 gives the target from 12/12 and no stall', () => {
+  const out = fromLogs(stored(['2027-01-02', [12, 12], 30], ['2027-01-02_2', [9, 8], 30]));
+  assert.deepEqual(out.nextTarget, {
+    source: 'engine', reason: 'confirm_top', weight: 30, reps: [12, 12], basedOn: { date: '2027-01-02', isDeload: false },
+  });
+  assert.equal(out.stalledSessions, 0);
+  assert.deepEqual(out.lastValidSession, { date: '2027-01-02', weight: 30, reps: [12, 12] });
+});
+
+test('one session per day counts: two weak sessions of a day are one stalled day', () => {
+  const flat = stored(['2027-01-01', [9, 9], 40], ['2027-01-02', [9, 9], 40], ['2027-01-02_2', [9, 9], 40], ['2027-01-02_3', [9, 9], 40]);
+  assert.equal(fromLogs(flat).stalledSessions, 1);
+});
+
+test('one session per day counts: the best one is the heavier set, then more reps in total, then the later one', () => {
+  const day = '2027-01-02';
+  const last = (...rows: Array<[string, number[], number]>) => fromLogs(stored(...rows)).lastValidSession;
+  assert.deepEqual(last([day, [8, 8], 42.5], [`${day}_2`, [12, 12], 40]), { date: day, weight: 42.5, reps: [8, 8] });
+  // The same best set: the total of reps decides.
+  assert.deepEqual(last([day, [10, 9], 40], [`${day}_2`, [10, 8], 40]), { date: day, weight: 40, reps: [10, 9] });
+  // The same best set and total: the later session.
+  assert.deepEqual(last([day, [10, 8], 40], [`${day}_2`, [8, 10], 40]), { date: day, weight: 40, reps: [8, 10] });
+});
+
+test('top twice on one day confirms the top; top again on a later day raises the weight', () => {
+  const sameDay = stored(['2027-01-02', [12, 12], 30], ['2027-01-02_2', [12, 12], 30]);
+  assert.equal(fromLogs(sameDay).nextTarget.source, 'engine');
+  assert.equal((fromLogs(sameDay).nextTarget as { reason: string }).reason, 'confirm_top');
+  const later = fromLogs([...sameDay, ...stored(['2027-01-05', [12, 12], 30])]).nextTarget as { reason: string; weight: number };
+  assert.deepEqual([later.reason, later.weight], ['increase', 32.5]);
+});
+
+test('coach target: a later session of the base day ends a target with or without basedOnLogId', () => {
+  const day = '2027-01-02';
+  const sessions = stored([day, [10, 9], 60], [`${day}_2`, [8, 8], 62.5]);
+  const source = (over: Record<string, unknown>) => fromLogs(sessions, { coachTarget: coach({ basedOnDate: day, ...over }) }).nextTarget.source;
+  // No basedOnLogId: the first session of the day.
+  assert.equal(source({}), 'engine');
+  assert.equal(source({ basedOnLogId: day }), 'engine');
+  // A target set on the second session stays, and is based on it.
+  const onSecond = fromLogs(sessions, { coachTarget: coach({ basedOnDate: day, basedOnLogId: `${day}_2` }) }).nextTarget;
+  assert.equal(onSecond.source, 'coach');
+  assert.deepEqual(onSecond.basedOn, { date: day, isDeload: false });
+  assert.equal(fromLogs([...sessions, ...stored([`${day}_3`, [8, 8], 62.5])], { coachTarget: coach({ basedOnDate: day, basedOnLogId: `${day}_2` }) }).nextTarget.source, 'engine');
+});
+
+test('readCoachTarget: basedOnLogId is kept when it is a session id, else left out', () => {
+  assert.equal(coach({ basedOnLogId: '2027-01-02_2' })!.basedOnLogId, '2027-01-02_2');
+  for (const bad of [5, '', 'x', '2027-01-02_9']) assert.equal('basedOnLogId' in coach({ basedOnLogId: bad })!, false);
+});

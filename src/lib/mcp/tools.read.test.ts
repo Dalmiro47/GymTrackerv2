@@ -418,7 +418,7 @@ test('get_recent_logs: UTC cutoff, bounded read, planned vs performed', async ()
     ],
   });
   const out = body(await tools.get_recent_logs({ days: 14 }));
-  assert.deepEqual(calls.find(c => c[0] === 'getLogsSince'), ['getLogsSince', '2026-03-01', 15]);
+  assert.deepEqual(calls.find(c => c[0] === 'getLogsSince'), ['getLogsSince', '2026-03-01', 75]);
   assert.deepEqual(out, {
     days: 14,
     from: '2026-03-01',
@@ -427,6 +427,8 @@ test('get_recent_logs: UTC cutoff, bounded read, planned vs performed', async ()
     logs: [
       {
         date: '2026-03-14',
+        sessionId: '2026-03-14',
+        kind: 'strength',
         routineId: 'push-day',
         routineName: 'Push Day',
         isDeload: true,
@@ -443,7 +445,7 @@ test('get_recent_logs: UTC cutoff, bounded read, planned vs performed', async ()
 
 test('get_recent_logs: a log with no exercises array still maps', async () => {
   const out = body(await fakeRepo({ logs: [{ id: '2026-03-10', data: { date: '2026-03-10' } }] }).tools.get_recent_logs({ days: 14 }));
-  assert.deepEqual(out.logs, [{ date: '2026-03-10', isDeload: false, exercises: [] }]);
+  assert.deepEqual(out.logs, [{ date: '2026-03-10', sessionId: '2026-03-10', kind: 'other', isDeload: false, exercises: [] }]);
 });
 
 test('get_exercise_history: filters by exerciseId in code, newest first, capped by limit', async () => {
@@ -458,7 +460,7 @@ test('get_exercise_history: filters by exerciseId in code, newest first, capped 
     ],
   });
   const out = body(await tools.get_exercise_history({ exerciseId: 'bench', days: 120, limit: 2 }));
-  assert.deepEqual(calls.find(c => c[0] === 'getLogsSince'), ['getLogsSince', '2025-11-15', 121]);
+  assert.deepEqual(calls.find(c => c[0] === 'getLogsSince'), ['getLogsSince', '2025-11-15', 605]);
   assert.deepEqual(out, {
     exerciseId: 'bench',
     name: 'Bench',
@@ -467,8 +469,8 @@ test('get_exercise_history: filters by exerciseId in code, newest first, capped 
     returned: 2,
     truncated: true,
     sessions: [
-      { date: '2026-03-14', isDeload: false, status: 'planned', sets: [{ reps: 8, weight: 80 }] },
-      { date: '2026-03-07', isDeload: true, status: 'performed', sets: [{ reps: 8, weight: 80 }] },
+      { date: '2026-03-14', sessionId: '2026-03-14', isDeload: false, status: 'planned', sets: [{ reps: 8, weight: 80 }] },
+      { date: '2026-03-07', sessionId: '2026-03-07', isDeload: true, status: 'performed', sets: [{ reps: 8, weight: 80 }] },
     ],
   });
 });
@@ -508,7 +510,7 @@ test('get_week_status: the default week follows the Berlin date, not UTC', async
   const sunday = fakeRepo({}, () => new Date('2026-03-15T22:30:00Z'));
   const a = body(await sunday.tools.get_week_status({}));
   assert.deepEqual([a.week, a.monday, a.sunday, a.today], ['2026-W11', '2026-03-09', '2026-03-15', '2026-03-15']);
-  assert.deepEqual(sunday.calls.find(c => c[0] === 'getLogsBetween'), ['getLogsBetween', '2026-03-09', '2026-03-15', 7]);
+  assert.deepEqual(sunday.calls.find(c => c[0] === 'getLogsBetween'), ['getLogsBetween', '2026-03-09', '2026-03-15', 35]);
 
   // Monday 00:30 Berlin, still Sunday in UTC.
   const b = body(await fakeRepo().tools.get_week_status({}));
@@ -547,27 +549,26 @@ test('get_week_status: performed, planned, skipped and extra exercises; sets onl
     profile: { daysPerWeekTarget: 4 },
   }, FRIDAY);
   const out = body(await tools.get_week_status({}));
-  assert.deepEqual(out.days[0], {
-    date: '2026-11-09',
-    session: {
-      routineId: 'push-day',
-      routineName: 'Push Day',
-      isDeload: false,
-      status: 'performed',
-      routineBasis: 'current',
-      notes: 'ok',
-      exercises: [
-        { exerciseId: 'a', name: 'Name a', status: 'performed', sets: [{ reps: 8, weight: 80 }] },
-        { exerciseId: 'b', name: 'Name b', status: 'planned' },
-        { exerciseId: 'z', name: 'Name z', status: 'performed', sets: [{ reps: 8, weight: 80 }], inRoutine: false },
-        { exerciseId: 'c', name: 'Name c', status: 'skipped' },
-      ],
-    },
-    scheduled: null,
-  });
+  const first = {
+    sessionId: '2026-11-09',
+    kind: 'strength',
+    routineId: 'push-day',
+    routineName: 'Push Day',
+    isDeload: false,
+    status: 'performed',
+    routineBasis: 'current',
+    notes: 'ok',
+    exercises: [
+      { exerciseId: 'a', name: 'Name a', status: 'performed', sets: [{ reps: 8, weight: 80 }] },
+      { exerciseId: 'b', name: 'Name b', status: 'planned' },
+      { exerciseId: 'z', name: 'Name z', status: 'performed', sets: [{ reps: 8, weight: 80 }], inRoutine: false },
+      { exerciseId: 'c', name: 'Name c', status: 'skipped' },
+    ],
+  };
+  assert.deepEqual(out.days[0], { date: '2026-11-09', session: first, sessions: [first], scheduled: null });
   assert.deepEqual(
     out.days.slice(1),
-    ['10', '11', '12', '13', '14', '15'].map(d => ({ date: `2026-11-${d}`, session: null, scheduled: null })),
+    ['10', '11', '12', '13', '14', '15'].map(d => ({ date: `2026-11-${d}`, session: null, sessions: [], scheduled: null })),
   );
   assert.equal(out.daysPerWeekTarget, 4);
   assert.equal(out.sessionsDone, 1);
@@ -595,11 +596,13 @@ test('get_week_status: an all-planned session is not done; a deload session is',
   assert.equal(session('2026-11-11').isDeload, true);
   // A log with no routine: no basis, nothing skipped, nothing marked as outside a routine.
   assert.deepEqual(session('2026-11-12'), {
+    sessionId: '2026-11-12',
+    kind: 'strength',
     isDeload: false,
     status: 'performed',
     exercises: [{ exerciseId: 'q', name: 'Name q', status: 'performed', sets: [{ reps: 8, weight: 80 }] }],
   });
-  assert.deepEqual(session('2026-11-13'), { isDeload: false, status: 'planned', notes: 'rest', exercises: [] });
+  assert.deepEqual(session('2026-11-13'), { sessionId: '2026-11-13', kind: 'other', isDeload: false, status: 'planned', notes: 'rest', exercises: [] });
 
   assert.equal(out.sessionsDone, 2);
   // No target in the profile: no remaining count, never a guess.
@@ -695,14 +698,14 @@ test('get_week_status: with no schedule every day has scheduled null, and the we
   const out = body(await tools.get_week_status({}));
   assert.equal(out.days.length, 7);
   for (const day of out.days) {
-    assert.deepEqual(Object.keys(day).sort(), ['date', 'scheduled', 'session']);
+    assert.deepEqual(Object.keys(day).sort(), ['date', 'scheduled', 'session', 'sessions']);
     assert.equal(day.scheduled, null);
   }
   assert.deepEqual(calls.filter(c => c[0] === 'getScheduleBetween'), [['getScheduleBetween', '2026-11-09', '2026-11-15', 7]]);
   // The schedule adds no top-level field.
   assert.deepEqual(Object.keys(out).sort(), [
-    'days', 'daysPerWeekTarget', 'monday', 'routinesNotDone', 'sessionsDone', 'sessionsRemaining', 'sunday',
-    'timeZone', 'today', 'truncated', 'week',
+    'cardioSessions', 'days', 'daysPerWeekTarget', 'daysTrained', 'monday', 'routinesNotDone', 'sessionsDone',
+    'sessionsRemaining', 'strengthSessions', 'sunday', 'timeZone', 'today', 'truncated', 'week',
   ]);
 });
 
@@ -870,7 +873,7 @@ test('get_current_workout: no open session of today or yesterday is session null
   });
   assert.deepEqual(body(await tools.get_current_workout({})), { today: '2026-03-16', timeZone: 'Europe/Berlin', session: null });
   // One bounded read of two days, and nothing else.
-  assert.deepEqual(calls, [['getLogsBetween', '2026-03-15', '2026-03-16', 2]]);
+  assert.deepEqual(calls, [['getLogsBetween', '2026-03-15', '2026-03-16', 10]]);
 });
 
 const openSession = (date: string) =>
@@ -978,9 +981,9 @@ test('get_current_workout: the open log with done sets, the next exercise and ea
     nextTarget: { source: 'engine', reason: 'no_session', weight: null, reps: null, basedOn: null },
   });
 
-  assert.deepEqual(calls[0], ['getLogsBetween', '2026-03-15', '2026-03-16', 2]);
+  assert.deepEqual(calls[0], ['getLogsBetween', '2026-03-15', '2026-03-16', 10]);
   // The history read is bounded: 180 days back from the session day.
-  assert.deepEqual(calls.find(c => c[0] === 'getLogsSince'), ['getLogsSince', '2025-09-17', 181]);
+  assert.deepEqual(calls.find(c => c[0] === 'getLogsSince'), ['getLogsSince', '2025-09-17', 910]);
 });
 
 test('get_current_workout: a session started yesterday is still the current one; next is null when nothing is planned', async () => {
@@ -1271,14 +1274,14 @@ test('get_training_summary: each routine exercise once, Cardio and Other out, wi
   assert.equal(out.deload.weeksSinceDeload, 0);
   // Four reads, the logs bounded to one document per day.
   assert.deepEqual(calls.map(c => c[0]).sort(), ['getLogsBetween', 'getProfile', 'listExercises', 'listRoutines']);
-  assert.deepEqual(calls.find(c => c[0] === 'getLogsBetween'), ['getLogsBetween', '2025-09-17', '2026-03-16', 182]);
+  assert.deepEqual(calls.find(c => c[0] === 'getLogsBetween'), ['getLogsBetween', '2025-09-17', '2026-03-16', 910]);
 });
 
 test('get_training_summary: on a Sunday the oldest of 26 weeks still starts on its Monday', async () => {
   const { tools, calls } = fakeRepo({ logs: [log('2025-09-15', [workRow('my-lift', [10])])] }, () => new Date('2026-03-15T11:00:00Z'));
   const out = body(await tools.get_training_summary({ weeks: 26 }));
-  assert.deepEqual(calls.find(c => c[0] === 'getLogsBetween'), ['getLogsBetween', '2025-09-15', '2026-03-15', 182]);
-  assert.deepEqual(out.weeks[0], { week: '2025-W38', sessions: 1, deloadSessions: 0, hardSets: { Back: 1 } });
+  assert.deepEqual(calls.find(c => c[0] === 'getLogsBetween'), ['getLogsBetween', '2025-09-15', '2026-03-15', 910]);
+  assert.deepEqual(out.weeks[0], { week: '2025-W38', sessions: 1, deloadSessions: 0, daysTrained: 1, strengthSessions: 1, cardioSessions: 0, hardSets: { Back: 1 } });
 });
 
 test('get_training_summary: a stalled exercise counts for the deload only when its last valid session is at most 42 days old', async () => {

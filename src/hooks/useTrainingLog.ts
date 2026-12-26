@@ -7,6 +7,8 @@ import type { WorkoutLog, LoggedExercise, LoggedSet, Routine, Exercise, Exercise
 import { useAuth } from '@/contexts/AuthContext';
 import {
   getWorkoutLog as fetchLogService,
+  getDayLogs,
+  createWorkoutSession,
   saveWorkoutLog as saveLogService,
   deleteWorkoutLog as deleteLogService,
   getMonthLogFlags,
@@ -24,6 +26,7 @@ import { inferWarmupTemplate, roundToGymHalf } from '@/lib/utils';
 import { isBetterPR, formatPR, pickBestSet } from '@/lib/pr';
 import { countRepeatStreak } from '@/lib/repGoal';
 import { setUnsavedChanges } from '@/lib/unsavedChanges';
+import { isUnstoredLaterSession, nextSessionId, pickSession, sessionDay, type SessionRoutine } from '@/lib/sessionId';
 import { friendlyErrorMessage } from '@/lib/errorMessages';
 // Module-level `t`: these toasts fire from async handlers, and the hook must not
 // re-create its callbacks (and refetch) on a language switch.
@@ -66,10 +69,13 @@ const deloadSets = (sets: LoggedSet[]): LoggedSet[] => {
 // other (module level: also across a remount), so a second Save can't overtake the
 // first one when both go out at reconnection.
 let lastWrite: Promise<unknown> = Promise.resolve();
+// Writes not confirmed yet: while there is one, a new session is not started.
+let unfinishedWrites = 0;
 
 const runWrite = async <T,>(write: () => Promise<T>): Promise<{ done: true; result: T } | { done: false; late: Promise<T> }> => {
   const op = lastWrite.then(write);
-  lastWrite = op.catch(() => undefined);
+  unfinishedWrites++;
+  lastWrite = op.catch(() => undefined).finally(() => { unfinishedWrites--; });
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<{ done: false; late: Promise<T> }>(resolve => {
     timer = setTimeout(() => resolve({ done: false, late: op }), navigator.onLine ? 10_000 : 1_500);
@@ -133,12 +139,12 @@ const persistedShape = (log: WorkoutLog) => ({
 });
 
 const makeEmptyLog = (id: string): WorkoutLog => ({
-  id, date: id, exercises: [], exerciseIds: [], notes: '',
+  id, date: sessionDay(id), exercises: [], exerciseIds: [], notes: '',
   routineId: undefined, routineName: undefined,
 });
 
 
-export const useTrainingLog = (initialDate: Date) => {
+export const useTrainingLog = (initialDate: Date, initialSessionId: string | null = null) => {
   const { user, isLoading: authIsLoading } = useAuth();
   const { toast } = useToast();
 
@@ -172,6 +178,14 @@ export const useTrainingLog = (initialDate: Date) => {
   );
   
   const formattedDateId = format(selectedDate, 'yyyy-MM-dd');
+
+  // The stored sessions of the loaded day. The session on screen is the baseline's
+  // `id`: load, pre-fill, save, delete and the performance entries all use it.
+  const [storedSessionIds, setStoredSessionIds] = useState<string[]>([]);
+  // The stored routine of each, by session id: it names the session's button.
+  const [storedRoutines, setStoredRoutines] = useState<Record<string, SessionRoutine>>({});
+  // The session to open at the next load of its day; any other day opens its last one.
+  const sessionRef = useRef<string | null>(initialSessionId);
 
   // Bumped by every day load. An async handler keeps the number it started with and
   // drops its result when it changed: the page shows another day by then.
@@ -256,8 +270,10 @@ export const useTrainingLog = (initialDate: Date) => {
   const loadLogForDate = useCallback(async (dateToLoad: Date) => {
     const dateId = format(dateToLoad, 'yyyy-MM-dd');
     const seq = ++loadSeqRef.current;
+    if (sessionRef.current && sessionDay(sessionRef.current) !== dateId) sessionRef.current = null;
     if (!user?.id) {
         setLoadFailed(false);
+        setStoredSessionIds([]);
         setOriginalLogState(makeEmptyLog(dateId));
         setIsLoadingLog(false);
         return;
@@ -265,8 +281,11 @@ export const useTrainingLog = (initialDate: Date) => {
 
     setIsLoadingLog(true);
     try {
-        const fetchedLog = await fetchLogService(user.id, dateId);
-        
+        const dayLogs = await getDayLogs(user.id, dateId);
+        const dayIds = dayLogs.map(dayLog => dayLog.id);
+        const openId = pickSession(dayIds, sessionRef.current);
+        const fetchedLog = dayLogs.find(dayLog => dayLog.id === openId);
+
         if (fetchedLog) {
             const finalExercisesForCurrentLog = await Promise.all(
                 fetchedLog.exercises.map(async (exFromStoredLog) => {
@@ -275,7 +294,7 @@ export const useTrainingLog = (initialDate: Date) => {
                     // performanceEntries doc is the one only performed exercises
                     // update, so it alone can tell "done today" from "planned".
                     const [performanceEntry, storedEntry] = await Promise.all([
-                      fetchExercisePerformanceData(exFromStoredLog.exerciseId, dateId),
+                      fetchExercisePerformanceData(exFromStoredLog.exerciseId, fetchedLog.id),
                       getLastLoggedPerformance(user.id!, exFromStoredLog.exerciseId),
                     ]);
                     const fullDef = availableExercises.find(e => e.id === exFromStoredLog.exerciseId);
@@ -313,7 +332,7 @@ export const useTrainingLog = (initialDate: Date) => {
                         personalRecordDisplay: formatPR(currentPR),
                         currentPR: currentPR,
                         progressionStepKg: performanceEntry?.lastWeightStepKg ?? null,
-                        repeatStreak: countRepeatStreak(performanceEntry?.recentSessions, dateId),
+                        repeatStreak: countRepeatStreak(performanceEntry?.recentSessions),
                     };
                     return performedOnOrAfterDay
                       ? restored
@@ -334,6 +353,9 @@ export const useTrainingLog = (initialDate: Date) => {
                 deloadParams: fetchedLog.deloadParams,
             };
             if (seq !== loadSeqRef.current) return;
+            sessionRef.current = log.id;
+            setStoredSessionIds(dayIds);
+            setStoredRoutines(Object.fromEntries(dayLogs.map(({ id, routineId, routineName }) => [id, { routineId, routineName }])));
             setLoadFailed(false);
             setOriginalLogState(log);
             setSavedSnapshot(log);
@@ -343,6 +365,8 @@ export const useTrainingLog = (initialDate: Date) => {
         } else {
             if (seq !== loadSeqRef.current) return;
             const empty = makeEmptyLog(dateId);
+            sessionRef.current = dateId;
+            setStoredSessionIds([]);
             setLoadFailed(false);
             setOriginalLogState(empty);
             setSavedSnapshot(empty);
@@ -355,6 +379,7 @@ export const useTrainingLog = (initialDate: Date) => {
         if (seq !== loadSeqRef.current) return;
         toast({ title: t('common.loadErrorTitle'), description: friendlyErrorMessage(error, t('log.toast.loadDay')), variant: "destructive" });
         setLoadFailed(true);
+        setStoredSessionIds([]);
         setOriginalLogState(null);
         setSavedSnapshot(null);
         setIsDeload(false);
@@ -409,6 +434,44 @@ export const useTrainingLog = (initialDate: Date) => {
     }
     loadLogForDate(selectedDate);
   }, [selectedDate, authIsLoading, isLoadingExercises, loadLogForDate]);
+
+  /** Shows another stored session of the day. The caller has confirmed any discard. */
+  const selectSession = (sessionId: string) => {
+    if (sessionId === originalLogState?.id) return;
+    sessionRef.current = sessionId;
+    loadLogForDate(selectedDate);
+  };
+
+  /** An empty session after the last one. Nothing is stored until Save. */
+  const startNewSession = () => {
+    const sessionId = nextSessionId(formattedDateId, storedSessionIds);
+    if (!sessionId) return;
+    loadSeqRef.current++;
+    sessionRef.current = sessionId;
+    const empty = makeEmptyLog(sessionId);
+    setOriginalLogState(empty);
+    setSavedSnapshot(empty);
+    setIsDeload(false);
+    setDeloadApplied(false);
+  };
+
+  // A session was removed: show the last one left, or the empty day.
+  const showDayAfterRemoval = async (removedId: string) => {
+    const day = sessionDay(removedId);
+    const remaining = storedSessionIds.filter(id => id !== removedId);
+    setStoredSessionIds(remaining);
+    if (remaining.length > 0) {
+      sessionRef.current = null;
+      await loadLogForDate(parseISO(day));
+      return;
+    }
+    sessionRef.current = day;
+    const empty = makeEmptyLog(day);
+    setOriginalLogState(empty);
+    setSavedSnapshot(empty);
+    setIsDeload(false);
+    setDeloadApplied(false);
+  };
 
   // Dirty = baseline differs from what Firestore has (deload toggle included).
   // Only data that actually gets persisted is compared: UI-only markers such as
@@ -481,7 +544,10 @@ export const useTrainingLog = (initialDate: Date) => {
   /** Deload on/off. Off is refused once the app stored the reduced sets: the original ones are gone. */
   const toggleDeload = () => {
     if (isDeload && deloadApplied && originalLogState?.deloadParams) {
-      toast({ title: t('log.toast.deloadLockedTitle'), description: t('log.toast.deloadLockedDesc') });
+      toast({
+        title: t('log.toast.deloadLockedTitle'),
+        description: storedSessionIds.length > 1 ? t('log.toast.deloadLockedSessionDesc') : t('log.toast.deloadLockedDesc'),
+      });
       return;
     }
     setIsDeload(!isDeload);
@@ -490,10 +556,10 @@ export const useTrainingLog = (initialDate: Date) => {
   const handleSelectRoutine = async (routineId: string) => {
     if (!user?.id || loadFailed) return;
     const seq = loadSeqRef.current;
-    const dateOfLog = format(selectedDate, 'yyyy-MM-dd'); 
+    const logId = originalLogState?.id ?? formattedDateId;
 
     if (routineId === "none") {
-      const clearedLog = makeEmptyLog(dateOfLog);
+      const clearedLog = makeEmptyLog(logId);
       setOriginalLogState(clearedLog);
       setIsDeload(false);
       setDeloadApplied(false);
@@ -505,7 +571,7 @@ export const useTrainingLog = (initialDate: Date) => {
 
     const currentNotes = currentLog?.notes || '';
 
-    const perfById = await fetchPrefillData(selectedRoutine.exercises.map(ex => ex.id), dateOfLog);
+    const perfById = await fetchPrefillData(selectedRoutine.exercises.map(ex => ex.id), logId);
     if (seq !== loadSeqRef.current) return;
 
     const exercisesFromRoutine: LoggedExercise[] = selectedRoutine.exercises.map((routineEx, index) => {
@@ -515,11 +581,11 @@ export const useTrainingLog = (initialDate: Date) => {
             if (performanceEntry?.lastPerformedSets && performanceEntry.lastPerformedSets.length > 0) {
                 initialSets = performanceEntry.lastPerformedSets.map((s, i) => ({
                     ...s, 
-                    id: `set-${dateOfLog}-${routineEx.id}-${i}-${Date.now()}`,
+                    id: `set-${logId}-${routineEx.id}-${i}-${Date.now()}`,
                     isProvisional: true, 
                 }));
             } else { 
-                initialSets = [{ id: `set-${dateOfLog}-${routineEx.id}-0-${Date.now()}`, reps: null, weight: null, isProvisional: true }];
+                initialSets = [{ id: `set-${logId}-${routineEx.id}-0-${Date.now()}`, reps: null, weight: null, isProvisional: true }];
             }
 
             const currentPR = performanceEntry?.personalRecord
@@ -527,7 +593,7 @@ export const useTrainingLog = (initialDate: Date) => {
               : null;
 
             return {
-                id: `${routineEx.id}-${dateOfLog}-${index}-${Date.now()}`, 
+                id: `${routineEx.id}-${logId}-${index}-${Date.now()}`, 
                 exerciseId: routineEx.id,
                 name: fullExerciseDef?.name ?? routineEx.name,
                 muscleGroup: fullExerciseDef?.muscleGroup ?? routineEx.muscleGroup,
@@ -540,15 +606,15 @@ export const useTrainingLog = (initialDate: Date) => {
                 isProvisional: true, 
                 prefill: makePrefill(performanceEntry, initialSets),
                 progressionStepKg: performanceEntry?.lastWeightStepKg ?? null,
-                repeatStreak: countRepeatStreak(performanceEntry?.recentSessions, dateOfLog),
+                repeatStreak: countRepeatStreak(performanceEntry?.recentSessions),
                 warmupConfig: fullExerciseDef ? getWarmupConfig(fullExerciseDef) : undefined,
                 setStructure: routineEx.setStructure ?? 'normal',
                 setStructureOverride: null,
             };
     });
     const newLog = { 
-        id: dateOfLog, 
-        date: dateOfLog, 
+        id: logId,
+        date: sessionDay(logId),
         routineId: selectedRoutine.id, 
         routineName: selectedRoutine.name, 
         exercises: exercisesFromRoutine, 
@@ -565,7 +631,7 @@ export const useTrainingLog = (initialDate: Date) => {
     if (!user?.id || loadFailed) return;
     const seq = loadSeqRef.current;
 
-    // One exercise per day, same rule as routines. The picker already marks logged
+    // One exercise per session, same rule as routines. The picker already marks logged
     // exercises as "Added"; this guards the other entry points.
     if (originalLogState?.exercises.some(ex => ex.exerciseId === exercise.id)) {
       toast({
@@ -575,20 +641,20 @@ export const useTrainingLog = (initialDate: Date) => {
       return;
     }
 
-    const dateOfLog = format(selectedDate, 'yyyy-MM-dd');
+    const logId = originalLogState?.id ?? formattedDateId;
 
-    const performanceEntry = (await fetchPrefillData([exercise.id], dateOfLog)).get(exercise.id) ?? null;
+    const performanceEntry = (await fetchPrefillData([exercise.id], logId)).get(exercise.id) ?? null;
     if (seq !== loadSeqRef.current) return;
 
     let initialSets: LoggedSet[];
     if (performanceEntry?.lastPerformedSets && performanceEntry.lastPerformedSets.length > 0) {
         initialSets = performanceEntry.lastPerformedSets.map((s, i) => ({
             ...s, 
-            id: `set-${dateOfLog}-${exercise.id}-${i}-${Date.now()}`,
+            id: `set-${logId}-${exercise.id}-${i}-${Date.now()}`,
             isProvisional: true, 
         }));
     } else {
-        initialSets = [{ id: `set-${dateOfLog}-${exercise.id}-0-${Date.now()}`, reps: null, weight: null, isProvisional: true }];
+        initialSets = [{ id: `set-${logId}-${exercise.id}-0-${Date.now()}`, reps: null, weight: null, isProvisional: true }];
     }
     if (joinsReduced) initialSets = deloadSets(initialSets);
 
@@ -597,7 +663,7 @@ export const useTrainingLog = (initialDate: Date) => {
       : null;
 
     const newLoggedExercise: LoggedExercise = {
-      id: `${exercise.id}-${dateOfLog}-${Date.now()}`, 
+      id: `${exercise.id}-${logId}-${Date.now()}`, 
       exerciseId: exercise.id,
       name: exercise.name,
       muscleGroup: exercise.muscleGroup,
@@ -610,14 +676,14 @@ export const useTrainingLog = (initialDate: Date) => {
       isProvisional: true,
       prefill: makePrefill(performanceEntry, initialSets),
       progressionStepKg: performanceEntry?.lastWeightStepKg ?? null,
-      repeatStreak: countRepeatStreak(performanceEntry?.recentSessions, dateOfLog),
+      repeatStreak: countRepeatStreak(performanceEntry?.recentSessions),
       warmupConfig: getWarmupConfig(exercise),
       setStructure: 'normal',
       setStructureOverride: null,
     };
 
     mutateBaseline((base) => {
-        const baseLog = base ?? makeEmptyLog(dateOfLog);
+        const baseLog = base ?? makeEmptyLog(logId);
         const updatedExercises = [...baseLog.exercises];
         const insertionIndex = (index == null) ? updatedExercises.length : index;
         updatedExercises.splice(insertionIndex, 0, newLoggedExercise);
@@ -645,12 +711,12 @@ export const useTrainingLog = (initialDate: Date) => {
   const replaceExerciseInLog = async (exerciseIdToReplace: string, newExercise: Exercise) => {
     if (!user?.id) return;
     const seq = loadSeqRef.current;
-    const dateOfLog = format(selectedDate, 'yyyy-MM-dd');
-    const performanceEntry = (await fetchPrefillData([newExercise.id], dateOfLog)).get(newExercise.id) ?? null;
+    const logId = originalLogState?.id ?? formattedDateId;
+    const performanceEntry = (await fetchPrefillData([newExercise.id], logId)).get(newExercise.id) ?? null;
     if (seq !== loadSeqRef.current) return;
 
     const lastSets: LoggedSet[] = (performanceEntry?.lastPerformedSets?.length ? performanceEntry.lastPerformedSets : [{ reps: null, weight: null }])
-      .map((s, i) => ({ ...s, id: `set-${dateOfLog}-${newExercise.id}-${i}-${Date.now()}`, isProvisional: true }));
+      .map((s, i) => ({ ...s, id: `set-${logId}-${newExercise.id}-${i}-${Date.now()}`, isProvisional: true }));
     const initialSets = joinsReduced ? deloadSets(lastSets) : lastSets;
 
     const currentPR = performanceEntry?.personalRecord
@@ -665,7 +731,7 @@ export const useTrainingLog = (initialDate: Date) => {
       const prev = base.exercises[idx];
       const updatedExercises = [...base.exercises];
       updatedExercises[idx] = {
-        id: `${newExercise.id}-${dateOfLog}-${Date.now()}`,
+        id: `${newExercise.id}-${logId}-${Date.now()}`,
         exerciseId: newExercise.id,
         name: newExercise.name,
         muscleGroup: newExercise.muscleGroup,
@@ -678,7 +744,7 @@ export const useTrainingLog = (initialDate: Date) => {
         isProvisional: true,
         prefill: makePrefill(performanceEntry, initialSets),
         progressionStepKg: performanceEntry?.lastWeightStepKg ?? null,
-        repeatStreak: countRepeatStreak(performanceEntry?.recentSessions, dateOfLog),
+        repeatStreak: countRepeatStreak(performanceEntry?.recentSessions),
         warmupConfig: getWarmupConfig(newExercise),
         setStructure: prev.setStructure ?? 'normal',
         setStructureOverride: prev.setStructureOverride ?? null,
@@ -770,6 +836,7 @@ export const useTrainingLog = (initialDate: Date) => {
     const userId = user.id;
     const seq = loadSeqRef.current;
     const lastSaved = savedSnapshot;
+    const isNewSession = isUnstoredLaterSession(source.id, storedSessionIds);
     setIsSavingLog(true);
 
     try {
@@ -828,7 +895,20 @@ export const useTrainingLog = (initialDate: Date) => {
       const shouldSaveMainLogDocument = finalLogToSave.exercises.length > 0 || (finalLogToSave.notes && finalLogToSave.notes.trim() !== '') || finalLogToSave.routineId;
 
       type StoredPRs = Awaited<ReturnType<typeof saveExercisePerformanceEntries>>;
-      type SaveResult = { kind: 'saved'; prs: StoredPRs } | { kind: 'cleared' } | { kind: 'empty' };
+      type SaveResult = { kind: 'saved'; logId: string; prs: StoredPRs } | { kind: 'cleared' } | { kind: 'empty' } | { kind: 'full' };
+
+      // A later session's first save takes its number on the server, so it needs a
+      // connection. Without one nothing is written and nothing waits to be.
+      if (isNewSession) {
+        if (!shouldSaveMainLogDocument) {
+          toast({ title: t('log.toast.notSavedTitle'), description: t('log.toast.notSavedDesc') });
+          return;
+        }
+        if (!navigator.onLine || unfinishedWrites > 0) {
+          toast({ title: t('log.toast.notSavedTitle'), description: t('log.toast.newSessionOfflineDesc'), variant: "destructive" });
+          return;
+        }
+      }
 
       const write = async (): Promise<SaveResult> => {
         if (!shouldSaveMainLogDocument) {
@@ -838,25 +918,45 @@ export const useTrainingLog = (initialDate: Date) => {
           return { kind: 'cleared' };
         }
 
-        await saveLogService(userId, finalLogToSave.id, finalLogToSave);
+        let logId = finalLogToSave.id;
+        if (isNewSession) {
+          const createdId = await createWorkoutSession(userId, sessionDay(logId), finalLogToSave);
+          if (!createdId) return { kind: 'full' };
+          logId = createdId;
+          // Taken at once: whatever fails next, a second Save goes to this session.
+          if (seq === loadSeqRef.current) {
+            sessionRef.current = createdId;
+            setStoredSessionIds(ids => (ids.includes(createdId) ? ids : [...ids, createdId]));
+            setOriginalLogState(prev => prev && { ...prev, id: createdId });
+          }
+        }
+
+        await saveLogService(userId, logId, finalLogToSave);
         if (finalLogToSave.isDeload) {
           // A day saved as a normal session is a deload from now on: what it stamped
           // goes back to the other logs.
           const prs: StoredPRs = lastSaved && !lastSaved.isDeload
-            ? await revertPerformanceEntries(userId, lastSaved.exerciseIds, finalLogToSave.id)
+            ? await revertPerformanceEntries(userId, lastSaved.exerciseIds, logId)
             : new Map();
-          return { kind: 'saved', prs };
+          return { kind: 'saved', logId, prs };
         }
         const entriesToPersist = logToSave.exercises
           .filter(ex => !plannedIds.has(ex.id))
           .map(ex => ({ exerciseId: ex.exerciseId, sets: ex.sets }));
-        return { kind: 'saved', prs: await saveExercisePerformanceEntries(userId, entriesToPersist, finalLogToSave.id) };
+        return { kind: 'saved', logId, prs: await saveExercisePerformanceEntries(userId, entriesToPersist, logId) };
       };
 
       // `updatePage` false: the page shows something else by now, so only report.
       const finish = async (result: SaveResult, updatePage: boolean) => {
-        const date = finalLogToSave.id;
+        if (result.kind === 'full') {
+          toast({ title: t('log.toast.notSavedTitle'), description: t('log.toast.sessionLimitDesc'), variant: "destructive" });
+          return;
+        }
+        const date = sessionDay(finalLogToSave.id);
         if (result.kind === 'saved') {
+          // Keyed by session id, so it holds also when the page shows another day.
+          const { routineId, routineName } = finalLogToSave;
+          setStoredRoutines(all => ({ ...all, [result.logId]: { routineId, routineName } }));
           // Update local state from the payload just saved instead of refetching,
           // with `isProvisional` re-derived so the Coach and later saves still
           // see planned exercises as planned. A planned exercise's prefill is
@@ -864,6 +964,7 @@ export const useTrainingLog = (initialDate: Date) => {
           // the one now stored, which a corrected set can have LOWERED.
           const savedLocal: WorkoutLog = {
             ...finalLogToSave,
+            id: result.logId,
             exercises: finalLogToSave.exercises.map(ex => {
               const stored = result.prs.get(ex.exerciseId);
               const currentPR = stored === undefined
@@ -875,6 +976,10 @@ export const useTrainingLog = (initialDate: Date) => {
                 : withDerivedProvisional(saved);
             }),
           };
+          // The first save of the day's first session: it now counts as stored.
+          if (seq === loadSeqRef.current) {
+            setStoredSessionIds(ids => (ids.includes(result.logId) ? ids : [...ids, result.logId]));
+          }
           if (updatePage) {
             setOriginalLogState(savedLocal);
             setSavedSnapshot(savedLocal);
@@ -882,12 +987,19 @@ export const useTrainingLog = (initialDate: Date) => {
           }
           toast({ title: t('log.toast.savedTitle'), description: t('log.toast.savedDesc', { date }) });
         } else {
+          if (result.kind === 'cleared' && !updatePage && seq === loadSeqRef.current) {
+            setStoredSessionIds(ids => ids.filter(id => id !== finalLogToSave.id));
+          }
           if (updatePage) {
-            const empty = makeEmptyLog(date);
-            setOriginalLogState(empty);
-            setSavedSnapshot(empty);
-            setIsDeload(false);
-            setDeloadApplied(false);
+            if (result.kind === 'cleared') {
+              await showDayAfterRemoval(finalLogToSave.id);
+            } else {
+              const empty = makeEmptyLog(finalLogToSave.id);
+              setOriginalLogState(empty);
+              setSavedSnapshot(empty);
+              setIsDeload(false);
+              setDeloadApplied(false);
+            }
           }
           toast(result.kind === 'cleared'
             ? { title: t('log.toast.clearedTitle'), description: t('log.toast.clearedDesc', { date }) }
@@ -901,14 +1013,19 @@ export const useTrainingLog = (initialDate: Date) => {
         await finish(outcome.result, seq === loadSeqRef.current);
       } else {
         // The log stays "unsaved" meanwhile, so closing the tab warns first.
-        toast({ title: t('log.toast.pendingTitle'), description: t('log.toast.pendingSaveDesc'), variant: "destructive" });
+        toast({
+          title: t('log.toast.pendingTitle'),
+          description: isNewSession ? t('log.toast.newSessionSlowDesc') : t('log.toast.pendingSaveDesc'),
+          variant: "destructive",
+        });
         outcome.late.then(
-          result => finish(
-            result,
-            seq === loadSeqRef.current
-              && onScreenRef.current.baseline === baseline
-              && onScreenRef.current.isDeload === isDeload,
-          ),
+          result => {
+            // A new session's id changed the baseline object; compare what it holds.
+            const now = onScreenRef.current.baseline;
+            const unchanged = now === baseline
+              || (isNewSession && !!now && !!baseline && JSON.stringify(persistedShape(now)) === JSON.stringify(persistedShape(baseline)));
+            return finish(result, seq === loadSeqRef.current && unchanged && onScreenRef.current.isDeload === isDeload);
+          },
           (error: unknown) => {
             console.error('[useTrainingLog] late save failed:', error);
             toast({ title: t('common.saveErrorTitle'), description: friendlyErrorMessage(error, t('log.toast.saveError')), variant: "destructive" });
@@ -994,6 +1111,14 @@ export const useTrainingLog = (initialDate: Date) => {
     const seq = loadSeqRef.current;
     const logIdToDelete = currentLog.id;
 
+    // A new session that was never saved: discard it, and touch nothing stored.
+    if (isUnstoredLaterSession(logIdToDelete, storedSessionIds)) {
+      sessionRef.current = null;
+      await loadLogForDate(selectedDate);
+      setIsDeletingLog(false);
+      return;
+    }
+
     const write = async () => {
       const stored = await fetchLogService(userId, logIdToDelete);
       if (stored) {
@@ -1001,14 +1126,8 @@ export const useTrainingLog = (initialDate: Date) => {
       }
     };
     const finish = async () => {
-      if (seq === loadSeqRef.current) {
-        const empty = makeEmptyLog(logIdToDelete);
-        setOriginalLogState(empty);
-        setSavedSnapshot(empty);
-        setIsDeload(false);
-        setDeloadApplied(false);
-      }
-      toast({ title: t('log.toast.deletedTitle'), description: t('log.toast.deletedDesc', { date: logIdToDelete }) });
+      if (seq === loadSeqRef.current) await showDayAfterRemoval(logIdToDelete);
+      toast({ title: t('log.toast.deletedTitle'), description: t('log.toast.deletedDesc', { date: sessionDay(logIdToDelete) }) });
       await refreshMonthFlags();
     };
     // The delete is one batch, so after a failure the page still shows what is stored.
@@ -1039,6 +1158,10 @@ export const useTrainingLog = (initialDate: Date) => {
     isLoadingLog,
     loadFailed,
     reloadLog: () => loadLogForDate(selectedDate),
+    storedSessionIds,
+    storedRoutines,
+    selectSession,
+    startNewSession,
     isSavingLog,
     isDeletingLog,
     isDirty,

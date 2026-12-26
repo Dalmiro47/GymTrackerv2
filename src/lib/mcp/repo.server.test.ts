@@ -156,7 +156,7 @@ test('getLogsSince: refuses a malformed date or a bad bound without touching the
   const repo = createRepo(db, OWNER);
   await assert.rejects(repo.getLogsSince('yesterday', 3));
   await assert.rejects(repo.getLogsSince('2026-01-01', 0));
-  await assert.rejects(repo.getLogsSince('2026-01-01', 1000));
+  await assert.rejects(repo.getLogsSince('2026-01-01', MAX_LOGS + 1));
   assert.equal(calls.length, 0);
 });
 
@@ -181,7 +181,7 @@ test('getLogsBetween: refuses a malformed or reversed range or a bad bound witho
   await assert.rejects(repo.getLogsBetween('2026-11-09', '2026-W46', 7));
   await assert.rejects(repo.getLogsBetween('2026-11-15', '2026-11-09', 7));
   await assert.rejects(repo.getLogsBetween('2026-11-09', '2026-11-15', 0));
-  await assert.rejects(repo.getLogsBetween('2026-11-09', '2026-11-15', 1000));
+  await assert.rejects(repo.getLogsBetween('2026-11-09', '2026-11-15', MAX_LOGS + 1));
   assert.equal(calls.length, 0);
 });
 
@@ -302,4 +302,14 @@ test('listLogsWithAnyExercise: one array-contains-any read per 30 ids, bounded; 
   assert.equal(result.rows.length, 3);
   await assert.rejects(repo.listLogsWithAnyExercise(['ok', 'a/b']));
   assert.equal(calls.length, 2);
+});
+
+test('log reads are bounded by 366 days of 5 sessions', async () => {
+  assert.equal(MAX_LOGS, 1830);
+  const { db } = fakeDb();
+  const repo = createRepo(db, OWNER);
+  await repo.getLogsSince('2026-01-01', 1830);
+  await repo.getLogsBetween('2026-01-01', '2026-12-31', 1830);
+  await assert.rejects(repo.getLogsSince('2026-01-01', 1831));
+  await assert.rejects(repo.getLogsBetween('2026-01-01', '2026-12-31', 1831));
 });

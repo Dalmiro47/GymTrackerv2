@@ -6,7 +6,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { WorkoutCalendar } from "@/components/dashboard/WorkoutCalendar";
 import { Button } from '@/components/ui/button';
 import { useAuth } from '@/contexts/AuthContext';
-import { getWorkoutLog, getMonthLogFlags, getLogsSince } from '@/services/trainingLogService';
+import { getDayLogs, getMonthLogFlags, getLogsSince } from '@/services/trainingLogService';
 import { summarizeDeloads, countSessionsInWeek } from '@/lib/deload';
 import { useToast } from '@/hooks/use-toast';
 import { useToday } from '@/hooks/use-today';
@@ -77,11 +77,14 @@ export function WorkoutCalendarSection() {
   const { t, tn, locale, language } = useI18n();
   const [selectedDate, setSelectedDate] = useState<Date | undefined>(new Date());
   const [displayedMonth, setDisplayedMonth] = useState<Date>(startOfMonth(new Date()));
-  const [selectedLog, setSelectedLog] = useState<WorkoutLog | null>(null);
+  // Every session of the selected day, in order.
+  const [selectedLogs, setSelectedLogs] = useState<WorkoutLog[]>([]);
   const [isLoadingLogDetails, setIsLoadingLogDetails] = useState(false);
   const [loggedDayStrings, setLoggedDayStrings] = useState<string[]>([]);
   const [deloadDayStrings, setDeloadDayStrings] = useState<string[]>([]);
   const [isLoadingLoggedDays, setIsLoadingLoggedDays] = useState(true);
+  // The day of every session of the browsed month, for the session count.
+  const [sessionDayStrings, setSessionDayStrings] = useState<string[]>([]);
   // Rolling last-3-months deload count (null while loading) — a standing
   // recovery indicator, independent of the month being browsed.
   const [deloadCount3mo, setDeloadCount3mo] = useState<number | null>(null);
@@ -98,18 +101,21 @@ export function WorkoutCalendarSection() {
     if (!user?.id) {
       setLoggedDayStrings([]);
       setDeloadDayStrings([]);
+      setSessionDayStrings([]);
       setIsLoadingLoggedDays(false);
       return;
     }
     setIsLoadingLoggedDays(true);
     try {
-      const { logged, deload } = await getMonthLogFlags(user.id, displayedMonth);
+      const { logged, deload, sessions } = await getMonthLogFlags(user.id, displayedMonth);
       setLoggedDayStrings(logged);
       setDeloadDayStrings(deload);
+      setSessionDayStrings(sessions);
     } catch (err) {
       console.error('Failed to load month dates:', err);
       setLoggedDayStrings([]);
       setDeloadDayStrings([]);
+      setSessionDayStrings([]);
       toast({ title: t('common.loadErrorTitle'), description: friendlyErrorMessage(err, t('dashboard.loadCalendarError')), variant: 'destructive' });
     } finally {
       setIsLoadingLoggedDays(false);
@@ -154,17 +160,16 @@ export function WorkoutCalendarSection() {
   useEffect(() => {
     const load = async () => {
       if (!selectedDate || !user?.id) {
-        setSelectedLog(null);
+        setSelectedLogs([]);
         return;
       }
       setIsLoadingLogDetails(true);
       try {
         const dateId = format(selectedDate, 'yyyy-MM-dd');
-        const log = await getWorkoutLog(user.id, dateId);
-        setSelectedLog(log);
+        setSelectedLogs(await getDayLogs(user.id, dateId));
       } catch (e) {
         console.error('Error fetching selected log:', e);
-        setSelectedLog(null);
+        setSelectedLogs([]);
         toast({ title: t('common.loadErrorTitle'), description: friendlyErrorMessage(e, t('dashboard.loadDayError')), variant: 'destructive' });
       } finally {
         setIsLoadingLogDetails(false);
@@ -177,15 +182,14 @@ export function WorkoutCalendarSection() {
   const daysWithLogs = useMemo(() => loggedDayStrings.map(d => parseISO(d)).filter(d => !isNaN(d.getTime())), [loggedDayStrings]);
   const daysWithDeload = useMemo(() => deloadDayStrings.map(d => parseISO(d)).filter(d => !isNaN(d.getTime())), [deloadDayStrings]);
 
-  const logsInCurrentDisplayedMonth = useMemo(() => {
-    const all = [...loggedDayStrings, ...deloadDayStrings];
-    return all.filter(dateStr => {
+  const sessionsInDisplayedMonth = useMemo(() => {
+    return sessionDayStrings.filter(dateStr => {
       const d = parseISO(dateStr);
       return !isNaN(d.getTime()) &&
         d.getFullYear() === displayedMonth.getFullYear() &&
         d.getMonth() === displayedMonth.getMonth();
     }).length;
-  }, [loggedDayStrings, deloadDayStrings, displayedMonth]);
+  }, [sessionDayStrings, displayedMonth]);
 
   const handleDateSelect = (date: Date | undefined) => {
     setSelectedDate(date);
@@ -195,8 +199,8 @@ export function WorkoutCalendarSection() {
   };
   
   const monthlySummaryMessage = useMemo(
-    () => getMonthlySummaryMessage(logsInCurrentDisplayedMonth, displayedMonth, today, { t, tn, locale }),
-    [logsInCurrentDisplayedMonth, displayedMonth, today, t, tn, locale]
+    () => getMonthlySummaryMessage(sessionsInDisplayedMonth, displayedMonth, today, { t, tn, locale }),
+    [sessionsInDisplayedMonth, displayedMonth, today, t, tn, locale]
   );
 
   const noRecentDeload = deloadCount3mo === 0;
@@ -212,7 +216,7 @@ export function WorkoutCalendarSection() {
             <span>{t('dashboard.sessions')}</span>
           </div>
           <p className="mt-2 font-headline text-[36px] font-bold leading-none tabular-nums">
-            {isLoadingLoggedDays ? '–' : logsInCurrentDisplayedMonth}
+            {isLoadingLoggedDays ? '–' : sessionsInDisplayedMonth}
           </p>
           <p className="mt-1.5 min-h-[2.4em] text-[12px] leading-tight text-muted-foreground">{capitalize(format(displayedMonth, 'MMMM', { locale }))}</p>
         </div>
@@ -290,25 +294,33 @@ export function WorkoutCalendarSection() {
                 <div className="flex-grow flex justify-center items-center">
                   <Loader2 className="h-8 w-8 animate-spin text-primary" />
                 </div>
-              ) : selectedLog ? (
+              ) : selectedLogs.length > 0 ? (
                 <ScrollArea className="flex-grow pr-3">
-                  <div className="space-y-4">
-                    {selectedLog.routineName && (
+                  <div className="space-y-5">
+                  {selectedLogs.map((log, index) => {
+                    // 1-based position, or 0 when the day has one session.
+                    const sessionNumber = selectedLogs.length > 1 ? index + 1 : 0;
+                    return (
+                  <div key={log.id} className={cn("space-y-4", index > 0 && "border-t pt-5")}>
+                    {sessionNumber > 0 && (
+                      <h3 className="font-headline text-[20px] font-semibold leading-none">{t('log.session', { n: sessionNumber })}</h3>
+                    )}
+                    {log.routineName && (
                       <p className="text-[13px]">
-                        <span className="font-semibold">{t('dashboard.routine')}</span> {selectedLog.routineName}
+                        <span className="font-semibold">{t('dashboard.routine')}</span> {log.routineName}
                       </p>
                     )}
-                    {selectedLog.notes && selectedLog.notes.trim() !== '' && (
-                       <p className="text-[13px]"><span className="font-semibold">{t('dashboard.overallNotes')}</span> {selectedLog.notes}</p>
+                    {log.notes && log.notes.trim() !== '' && (
+                       <p className="text-[13px]"><span className="font-semibold">{t('dashboard.overallNotes')}</span> {log.notes}</p>
                     )}
                     <div>
                       <h4 className="eyebrow mb-2 flex items-center">
                         <ListChecks className="mr-2 h-3.5 w-3.5 text-primary" />
                         {t('dashboard.loggedExercises')}
                       </h4>
-                      {selectedLog.exercises.length > 0 ? (
+                      {log.exercises.length > 0 ? (
                         <ul className="space-y-2">
-                          {selectedLog.exercises.map((exercise) => {
+                          {log.exercises.map((exercise) => {
                             const shown = displayExerciseFields(exercise, language);
                             return (
                             <li key={exercise.id} className="rounded-md bg-muted/40 p-3">
@@ -333,13 +345,19 @@ export function WorkoutCalendarSection() {
                       )}
                     </div>
                     {selectedDate && isValid(selectedDate) && (
-                      <Link href={`/log?date=${format(selectedDate, 'yyyy-MM-dd')}`} className="block">
+                      <Link
+                        href={`/log?date=${format(selectedDate, 'yyyy-MM-dd')}${sessionNumber ? `&session=${log.id}` : ''}`}
+                        className="block"
+                      >
                           <Button variant="outline" size="sm" className="mt-4 w-full">
                               <ExternalLink className="mr-2 h-4 w-4" />
-                              {t('dashboard.viewEditLog')}
+                              {sessionNumber ? t('dashboard.viewEditSession', { n: sessionNumber }) : t('dashboard.viewEditLog')}
                           </Button>
                       </Link>
                     )}
+                  </div>
+                    );
+                  })}
                   </div>
                 </ScrollArea>
               ) : selectedDate ? (

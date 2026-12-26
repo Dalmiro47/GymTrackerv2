@@ -578,3 +578,15 @@ test('setCoachTarget: one update of coachTarget and updatedAt, never userEdited;
   await assert.rejects(repo.setCoachTarget('gone_chest', target));
   assert.equal(store.size, 1);
 });
+
+test('createWorkoutLog: a later session of a day has its own id and the day as date; other ids are refused', async () => {
+  const { repo, batches } = fakeDb();
+  await repo.createWorkoutLog(`${LOG_DAY}_2`, newLog);
+  const [op] = batches[0].ops;
+  assert.equal(op.path, `${LOG_PATH}_2`);
+  assert.deepEqual([(op as { data: Record<string, unknown> }).data.id, (op as { data: Record<string, unknown> }).data.date], [`${LOG_DAY}_2`, LOG_DAY]);
+  for (const bad of [`${LOG_DAY}_1`, `${LOG_DAY}_6`, `${LOG_DAY}_02`, `${LOG_DAY}-2`, '2026-02-30_2']) {
+    await assert.rejects(repo.createWorkoutLog(bad, newLog), bad);
+  }
+  assert.equal(batches.length, 1);
+});

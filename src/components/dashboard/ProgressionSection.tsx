@@ -7,6 +7,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { CoachChatSheet } from '@/components/coach/CoachChatSheet';
 import { useAuth } from '@/contexts/AuthContext';
 import { getLogsSince } from '@/services/trainingLogService';
+import { deloadDates } from '@/lib/deload';
 import { useToast } from '@/hooks/use-toast';
 import { friendlyErrorMessage } from '@/lib/errorMessages';
 import {
@@ -264,14 +265,10 @@ export function ProgressionSection() {
 
         // Deload summary, derived from the logs already loaded — no extra fetch
         // or new analytics. Feeds the dashboard coach's "ready for a deload?" chip.
-        const deloadDates = logs
-          .filter(l => l?.isDeload === true)
-          .map(l => l.date)
-          .filter(Boolean)
-          .sort();
-        const lastDeload = deloadDates.length ? deloadDates[deloadDates.length - 1] : null;
+        const deloadDays = deloadDates(logs);
+        const lastDeload = deloadDays.length ? deloadDays[deloadDays.length - 1] : null;
         setDeload({
-          countInWindow: deloadDates.length,
+          countInWindow: deloadDays.length,
           weeksSinceLast: lastDeload
             ? Math.floor(differenceInCalendarDays(new Date(), parseISO(lastDeload)) / 7)
             : null,

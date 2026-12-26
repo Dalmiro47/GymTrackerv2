@@ -46,6 +46,7 @@ export type DumbbellLoad = 'perHand' | 'total';
 export type CoachTarget = ({ sets: { weight: number; reps: number }[] } | { hold: true }) & {
   reason: string;
   basedOnDate: string | null; // Day of the newest performed log when it was set
+  basedOnLogId?: string; // Session id of that log; absent means the first session of basedOnDate
   setAtMs: number;
 };
 
@@ -116,7 +117,7 @@ export interface LoggedExercise {
   performed?: boolean;
   prefill?: { sets: Array<{ reps: number | null; weight: number | null }>; lastPerformedDate: number | null }; // UI-only: what was auto-filled from the last session
   progressionStepKg?: number | null; // UI-only: kg added the last time this exercise went up (drives the overload cue)
-  repeatStreak?: number; // UI-only: consecutive past sessions with identical sets (see countRepeatStreak)
+  repeatStreak?: number; // UI-only: consecutive past days with identical sets (see countRepeatStreak)
   warmupConfig?: WarmupConfig; // Pass along for warmup calculation
   setStructure?: SetStructure; // Default from the routine
   setStructureOverride?: SetStructure | null; // User override for this specific log

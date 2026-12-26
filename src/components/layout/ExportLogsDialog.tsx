@@ -16,6 +16,7 @@ import { useI18n } from '@/contexts/LanguageContext';
 import { useToast } from '@/hooks/use-toast';
 import { Loader2, FileSpreadsheet, FileText } from 'lucide-react';
 import { db } from '@/lib/firebaseConfig';
+import { sessionDay } from '@/lib/sessionId';
 import { 
   collection, 
   getDocs, 
@@ -68,6 +69,7 @@ interface ExportRow {
   notes: string;
   exercise_setup: string;
   created_at: string;
+  session_id: string;
 }
 
 interface ExportLogsDialogProps {
@@ -86,7 +88,7 @@ const buildQuery = (uid: string) =>
 
 const headers: (keyof ExportRow)[] = [
   'date','exercise_id','exercise_name','muscle_group','set_index','set_id',
-  'reps','weight','notes','exercise_setup','created_at'
+  'reps','weight','notes','exercise_setup','created_at','session_id'
 ];
 
 /** Thrown when the row count exceeds what Excel can open; mapped to a translated toast. */
@@ -105,7 +107,7 @@ export function ExportLogsDialog({ isOpen, setIsOpen }: ExportLogsDialogProps) {
     const data = logDoc.data() as WorkoutLog;
     const rows: ExportRow[] = [];
   
-    const isoFromId = /\d{4}-\d{2}-\d{2}/.test(docId) ? docId : '';
+    const isoFromId = /\d{4}-\d{2}-\d{2}/.test(docId) ? sessionDay(docId) : '';
     const createdAtIso = data.createdAt ? data.createdAt.toDate().toISOString() : '';
     const date = data.date || isoFromId || (createdAtIso ? createdAtIso.slice(0, 10) : '');
   
@@ -118,6 +120,7 @@ export function ExportLogsDialog({ isOpen, setIsOpen }: ExportLogsDialogProps) {
         notes: (exercise.notes ?? data.notes) || '',
         exercise_setup: (exercise.exerciseSetup ?? data.exerciseSetup) || '',
         created_at: createdAtIso,
+        session_id: docId,
       };
   
       const s = sets ?? [];

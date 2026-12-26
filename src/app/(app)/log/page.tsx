@@ -56,6 +56,8 @@ import { useToday } from '@/hooks/use-today';
 import { Separator } from '@/components/ui/separator';
 import { cn } from '@/lib/utils';
 import { WeekStrip } from '@/components/training-log/WeekStrip';
+import { SessionRow } from '@/components/training-log/SessionRow';
+import { sessionLabels, sessionRow } from '@/lib/sessionId';
 import { WorkoutCalendar } from '@/components/dashboard/WorkoutCalendar';
 import { ResponsiveSheet } from '@/components/ui/responsive-sheet';
 import { CoachChatSheet } from '@/components/coach/CoachChatSheet';
@@ -108,6 +110,10 @@ function TrainingLogPageContent() {
     isLoadingLog,
     loadFailed,
     reloadLog,
+    storedSessionIds,
+    storedRoutines,
+    selectSession,
+    startNewSession,
     isSavingLog,
     isDeletingLog,
     isDirty,
@@ -135,7 +141,7 @@ function TrainingLogPageContent() {
     toggleDeload,
     displayedMonth,
     setDisplayedMonth,
-  } = useTrainingLog(initialDate);
+  } = useTrainingLog(initialDate, searchParams.get('session'));
 
   // Load user profile for AI Coach context
   const [userProfile, setUserProfile] = useState<CoachProfile | undefined>();
@@ -151,18 +157,20 @@ function TrainingLogPageContent() {
       .catch(() => {}); // Non-critical — coach works without profile
   }, [user?.id]);
 
-  // Recent logs before the selected day, so the coach sees each exercise's last
-  // sessions (trend: rising / stalled / dropping). Best-effort, like the profile.
+  // Recent logs up to the selected day, so the coach sees each exercise's last
+  // sessions (trend: rising / stalled / dropping); the serializer keeps those
+  // before the open one. Best-effort, like the profile.
   const selectedDateId = format(selectedDate, 'yyyy-MM-dd');
   const [coachRecentLogs, setCoachRecentLogs] = useState<WorkoutLog[]>([]);
   useEffect(() => {
     if (!user?.id) return;
     let cancelled = false;
     getLogsSince(user.id, subWeeks(parseISO(selectedDateId), COACH_HISTORY_WEEKS))
-      .then((logs) => { if (!cancelled) setCoachRecentLogs(logs.filter((l) => l.date < selectedDateId)); })
+      .then((logs) => { if (!cancelled) setCoachRecentLogs(logs.filter((l) => l.date <= selectedDateId)); })
       .catch((err) => console.warn('[log] coach history unavailable:', err?.message));
     return () => { cancelled = true; };
-  }, [user?.id, selectedDateId]);
+    // The open session too: an earlier one of the day may have been saved since.
+  }, [user?.id, selectedDateId, currentLog?.id]);
 
   const [isAddExerciseDialogOpen, setIsAddExerciseDialogOpen] = useState(false);
   const [exerciseInsertionIndex, setExerciseInsertionIndex] = useState<number | null>(null);
@@ -233,6 +241,27 @@ function TrainingLogPageContent() {
     if (date && confirmDiscardUnsavedChanges()) {
       setSelectedDate(date);
     }
+  };
+
+  const sessions = sessionRow(selectedDateId, storedSessionIds, currentLog?.id ?? null);
+  // The open session is named by the routine on screen, saved or not.
+  const labels = sessionLabels(
+    sessions.buttons.map(id => (id === currentLog?.id ? currentLog : storedRoutines[id] ?? {})),
+    availableRoutines,
+    n => t('log.session', { n }),
+  );
+  // Undefined when the day has one session.
+  const openSessionLabel = labels[sessions.buttons.indexOf(currentLog?.id ?? '')];
+
+  // Like a date change, another session discards the in-progress edits.
+  const handleSelectSession = (sessionId: string) => {
+    if (isSavingLog || isDeletingLog || sessionId === currentLog?.id) return;
+    if (confirmDiscardUnsavedChanges()) selectSession(sessionId);
+  };
+
+  const handleAddSession = () => {
+    if (isSavingLog || isDeletingLog) return;
+    if (confirmDiscardUnsavedChanges()) startNewSession();
   };
 
   const handleChooseRoutine = (routineId: string) => {
@@ -341,11 +370,10 @@ function TrainingLogPageContent() {
   };
 
   const canDeleteLog = useMemo(() => {
-    const formattedCurrentDate = format(selectedDate, 'yyyy-MM-dd');
-    const existsOnBackend = loggedDayStrings.includes(formattedCurrentDate) || deloadDayStrings.includes(formattedCurrentDate);
+    const existsOnBackend = !!currentLog && storedSessionIds.includes(currentLog.id);
 
     return currentLog && (currentLog.exercises.length > 0 || (currentLog.notes && currentLog.notes.trim() !== '') || existsOnBackend);
-  }, [currentLog, selectedDate, loggedDayStrings, deloadDayStrings]);
+  }, [currentLog, storedSessionIds]);
 
   // `language` is a dep because the serializer localizes default exercise names.
   // The library is the pool the coach picks swap suggestions from.
@@ -400,6 +428,15 @@ function TrainingLogPageContent() {
         deloadDays={deloadDaySet}
         onOpenMonth={() => setIsCalendarOpen(true)}
         onVisibleMonthChange={(month) => setDisplayedMonth(startOfMonth(month))}
+      />
+
+      <SessionRow
+        buttons={sessions.buttons.map((id, i) => ({ id, label: labels[i] }))}
+        activeId={currentLog?.id ?? null}
+        canAdd={sessions.canAdd}
+        disabled={isLoadingLog || loadFailed || isSavingLog || isDeletingLog}
+        onSelect={handleSelectSession}
+        onAdd={handleAddSession}
       />
 
       {/* ONE control rail — routine, add exercise, deload.
@@ -703,7 +740,7 @@ function TrainingLogPageContent() {
             size="icon"
             onClick={() => setIsDeleteConfirmOpen(true)}
             disabled={!canDeleteLog || isDeletingLog || isLoadingLog || isSavingLog}
-            aria-label={t('log.deleteDayAria')}
+            aria-label={openSessionLabel ? t('log.deleteSessionAria', { name: openSessionLabel }) : t('log.deleteDayAria')}
             className="h-11 w-11 shrink-0 rounded-full text-destructive hover:bg-destructive/10 hover:text-destructive"
           >
             {isDeletingLog ? <Loader2 className="h-5 w-5 animate-spin" /> : <Trash2 className="h-5 w-5" />}
@@ -773,7 +810,9 @@ function TrainingLogPageContent() {
               {t('common.confirmDeletion')}
             </AlertDialogTitle>
             <AlertDialogDescription>
-              {t('log.deleteConfirmDesc', { date: format(selectedDate, 'PPP', { locale }) })}
+              {openSessionLabel
+                ? t('log.deleteSessionConfirmDesc', { name: openSessionLabel, date: format(selectedDate, 'PPP', { locale }) })
+                : t('log.deleteConfirmDesc', { date: format(selectedDate, 'PPP', { locale }) })}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

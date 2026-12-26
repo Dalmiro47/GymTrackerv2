@@ -1,0 +1,4769 @@
+{
+ "pure": {
+  "logDoc": {
+   "doc": {
+    "id": "2027-03-15",
+    "date": "2027-03-15",
+    "routineId": "push",
+    "routineName": "Push",
+    "exercises": [
+     {
+      "id": "bench-row",
+      "exerciseId": "bench",
+      "name": "My Bench",
+      "muscleGroup": "Chest",
+      "sets": [
+       {
+        "id": "s0",
+        "reps": 11,
+        "weight": 62.5
+       },
+       {
+        "id": "s1",
+        "reps": 10,
+        "weight": 62.5
+       }
+      ],
+      "performed": true
+     },
+     {
+      "id": "row-row",
+      "exerciseId": "row",
+      "name": "My Row",
+      "muscleGroup": "Back",
+      "sets": [
+       {
+        "id": "s0",
+        "reps": 8,
+        "weight": 50
+       },
+       {
+        "id": "s1",
+        "reps": 8,
+        "weight": 50
+       }
+      ],
+      "performed": true
+     }
+    ],
+    "exerciseIds": [
+     "bench",
+     "row"
+    ],
+    "notes": "good",
+    "duration": 50,
+    "isDeload": false
+   },
+   "clearFields": [
+    "deloadParams"
+   ]
+  },
+  "prefill": [
+   [
+    {
+     "id": "s0",
+     "reps": 11,
+     "weight": 62.5
+    },
+    {
+     "id": "s1",
+     "reps": 10,
+     "weight": 62.5
+    }
+   ],
+   [
+    {
+     "id": "s0",
+     "reps": 9,
+     "weight": 50
+    }
+   ],
+   [
+    {
+     "id": "s0",
+     "reps": 6,
+     "weight": 100
+    }
+   ],
+   null
+  ],
+  "lastPerformed": [
+   {
+    "date": "2027-03-15",
+    "sets": [
+     {
+      "id": "s0",
+      "reps": 11,
+      "weight": 62.5
+     },
+     {
+      "id": "s1",
+      "reps": 10,
+      "weight": 62.5
+     }
+    ]
+   },
+   {
+    "date": "2027-03-17",
+    "sets": [
+     {
+      "id": "s0",
+      "reps": 9,
+      "weight": 50
+     }
+    ]
+   },
+   {
+    "date": "2027-03-10",
+    "sets": [
+     {
+      "id": "s0",
+      "reps": 6,
+      "weight": 100
+     }
+    ]
+   },
+   null
+  ],
+  "lastOrDeload": [
+   {
+    "date": "2027-03-01",
+    "sets": [
+     {
+      "id": "s0",
+      "reps": 10,
+      "weight": 62.5
+     },
+     {
+      "id": "s1",
+      "reps": 9,
+      "weight": 62.5
+     }
+    ]
+   },
+   {
+    "date": "2027-03-01",
+    "sets": [
+     {
+      "id": "s0",
+      "reps": 8,
+      "weight": 50
+     },
+     {
+      "id": "s1",
+      "reps": 8,
+      "weight": 50
+     }
+    ]
+   },
+   null
+  ],
+  "saves": [
+   {
+    "rescan": false,
+    "plan": {
+     "fields": {
+      "lastPerformedSets": [
+       {
+        "reps": 10,
+        "weight": 60
+       }
+      ],
+      "lastPerformedDate": 1805068800000,
+      "personalRecord": {
+       "reps": 10,
+       "weight": 60,
+       "date": 1805068800000,
+       "logId": "2027-03-15"
+      }
+     },
+     "clearPR": false
+    }
+   },
+   {
+    "rescan": false,
+    "plan": {
+     "fields": {
+      "lastPerformedSets": [
+       {
+        "reps": 10,
+        "weight": 65
+       }
+      ],
+      "lastPerformedDate": 1805068800000,
+      "personalRecord": {
+       "reps": 10,
+       "weight": 65,
+       "date": 1805068800000,
+       "logId": "2027-03-15"
+      }
+     },
+     "clearPR": false
+    }
+   },
+   {
+    "rescan": false,
+    "plan": {
+     "fields": {},
+     "clearPR": false
+    }
+   },
+   {
+    "rescan": true,
+    "plan": {
+     "fields": {
+      "lastPerformedSets": [
+       {
+        "reps": 5,
+        "weight": 50
+       }
+      ],
+      "lastPerformedDate": 1805068800000,
+      "personalRecord": {
+       "reps": 10,
+       "weight": 62.5,
+       "date": 1804464000000,
+       "logId": "2027-03-08"
+      }
+     },
+     "clearPR": false
+    }
+   },
+   {
+    "rescan": true,
+    "plan": {
+     "fields": {
+      "lastPerformedSets": [],
+      "lastPerformedDate": 1805068800000
+     },
+     "clearPR": true
+    }
+   }
+  ],
+  "bestPR": [
+   {
+    "reps": 10,
+    "weight": 62.5,
+    "date": 1803859200000,
+    "logId": "2027-03-01"
+   },
+   {
+    "reps": 9,
+    "weight": 50,
+    "date": 1805241600000,
+    "logId": "2027-03-17"
+   },
+   {
+    "reps": 5,
+    "weight": 105,
+    "date": 1803254400000,
+    "logId": "2027-02-22"
+   }
+  ],
+  "reverts": [
+   {
+    "needed": true,
+    "plan": {
+     "fields": {
+      "lastPerformedSets": [
+       {
+        "reps": 10,
+        "weight": 62.5
+       },
+       {
+        "reps": 10,
+        "weight": 62.5
+       }
+      ],
+      "lastPerformedDate": 1804464000000,
+      "personalRecord": {
+       "reps": 10,
+       "weight": 62.5,
+       "date": 1803859200000,
+       "logId": "2027-03-01"
+      }
+     },
+     "clearPR": false
+    }
+   },
+   {
+    "needed": true,
+    "plan": {
+     "fields": {
+      "personalRecord": {
+       "reps": 11,
+       "weight": 62.5,
+       "date": 1805068800000,
+       "logId": "2027-03-15"
+      }
+     },
+     "clearPR": false
+    }
+   },
+   {
+    "needed": true,
+    "plan": {
+     "fields": {
+      "lastPerformedSets": [
+       {
+        "reps": 10,
+        "weight": 62.5
+       },
+       {
+        "reps": 10,
+        "weight": 62.5
+       }
+      ],
+      "lastPerformedDate": 1804464000000,
+      "personalRecord": {
+       "reps": 10,
+       "weight": 62.5,
+       "date": 1803859200000,
+       "logId": "2027-03-01"
+      }
+     },
+     "clearPR": false
+    }
+   }
+  ],
+  "replan": {
+   "fields": {
+    "lastPerformedSets": [
+     {
+      "reps": 6,
+      "weight": 40
+     }
+    ],
+    "lastPerformedDate": 1802649600000,
+    "personalRecord": {
+     "reps": 6,
+     "weight": 40,
+     "date": 1802649600000,
+     "logId": "2027-02-15"
+    }
+   },
+   "clearPR": false
+  },
+  "progress": [
+   {
+    "sessions": [
+     {
+      "date": "2027-01-18",
+      "isDeload": false,
+      "sets": [
+       {
+        "reps": 8,
+        "weight": 60
+       },
+       {
+        "reps": 8,
+        "weight": 60
+       }
+      ]
+     },
+     {
+      "date": "2027-01-25",
+      "isDeload": false,
+      "sets": [
+       {
+        "reps": 10,
+        "weight": 60
+       },
+       {
+        "reps": 9,
+        "weight": 60
+       }
+      ]
+     },
+     {
+      "date": "2027-02-01",
+      "isDeload": false,
+      "sets": [
+       {
+        "reps": 12,
+        "weight": 60
+       },
+       {
+        "reps": 12,
+        "weight": 60
+       }
+      ]
+     },
+     {
+      "date": "2027-02-08",
+      "isDeload": false,
+      "sets": [
+       {
+        "reps": 12,
+        "weight": 60
+       },
+       {
+        "reps": 12,
+        "weight": 60
+       }
+      ]
+     },
+     {
+      "date": "2027-02-15",
+      "isDeload": true,
+      "sets": [
+       {
+        "reps": 6,
+        "weight": 40
+       }
+      ]
+     },
+     {
+      "date": "2027-02-22",
+      "isDeload": false,
+      "sets": [
+       {
+        "reps": 9,
+        "weight": 62.5
+       },
+       {
+        "reps": 8,
+        "weight": 62.5
+       }
+      ]
+     },
+     {
+      "date": "2027-03-01",
+      "isDeload": false,
+      "sets": [
+       {
+        "reps": 10,
+        "weight": 62.5
+       },
+       {
+        "reps": 9,
+        "weight": 62.5
+       }
+      ]
+     },
+     {
+      "date": "2027-03-08",
+      "isDeload": false,
+      "sets": [
+       {
+        "reps": 10,
+        "weight": 62.5
+       },
+       {
+        "reps": 10,
+        "weight": 62.5
+       }
+      ]
+     },
+     {
+      "date": "2027-03-15",
+      "isDeload": false,
+      "sets": [
+       {
+        "reps": 11,
+        "weight": 62.5
+       },
+       {
+        "reps": 10,
+        "weight": 62.5
+       }
+      ]
+     }
+    ],
+    "progress": {
+     "nextTarget": {
+      "source": "engine",
+      "weight": 62.5,
+      "reps": [
+       11,
+       11
+      ],
+      "basedOn": {
+       "date": "2027-03-15",
+       "isDeload": false
+      },
+      "reason": "add_rep"
+     },
+     "stalledSessions": 0,
+     "stalled": false,
+     "lastValidSession": {
+      "date": "2027-03-15",
+      "weight": 62.5,
+      "reps": [
+       11,
+       10
+      ]
+     }
+    }
+   },
+   {
+    "sessions": [
+     {
+      "date": "2027-01-18",
+      "isDeload": false,
+      "sets": [
+       {
+        "reps": 8,
+        "weight": 50
+       },
+       {
+        "reps": 8,
+        "weight": 50
+       }
+      ]
+     },
+     {
+      "date": "2027-01-25",
+      "isDeload": false,
+      "sets": [
+       {
+        "reps": 8,
+        "weight": 50
+       },
+       {
+        "reps": 8,
+        "weight": 50
+       }
+      ]
+     },
+     {
+      "date": "2027-02-01",
+      "isDeload": false,
+      "sets": [
+       {
+        "reps": 8,
+        "weight": 50
+       },
+       {
+        "reps": 8,
+        "weight": 50
+       }
+      ]
+     },
+     {
+      "date": "2027-02-08",
+      "isDeload": false,
+      "sets": [
+       {
+        "reps": 8,
+        "weight": 50
+       },
+       {
+        "reps": 8,
+        "weight": 50
+       }
+      ]
+     },
+     {
+      "date": "2027-02-15",
+      "isDeload": true,
+      "sets": [
+       {
+        "reps": 6,
+        "weight": 30
+       }
+      ]
+     },
+     {
+      "date": "2027-03-01",
+      "isDeload": false,
+      "sets": [
+       {
+        "reps": 8,
+        "weight": 50
+       },
+       {
+        "reps": 8,
+        "weight": 50
+       }
+      ]
+     },
+     {
+      "date": "2027-03-08",
+      "isDeload": false,
+      "sets": [
+       {
+        "reps": 8,
+        "weight": 50
+       },
+       {
+        "reps": 8,
+        "weight": 50
+       }
+      ]
+     },
+     {
+      "date": "2027-03-15",
+      "isDeload": false,
+      "sets": [
+       {
+        "reps": 8,
+        "weight": 50
+       },
+       {
+        "reps": 8,
+        "weight": 50
+       }
+      ]
+     },
+     {
+      "date": "2027-03-17",
+      "isDeload": false,
+      "sets": [
+       {
+        "reps": 9,
+        "weight": 50
+       }
+      ]
+     }
+    ],
+    "progress": {
+     "nextTarget": {
+      "source": "engine",
+      "weight": 50,
+      "reps": [
+       9,
+       8
+      ],
+      "basedOn": {
+       "date": "2027-03-17",
+       "isDeload": false
+      },
+      "reason": "missing_sets"
+     },
+     "stalledSessions": 5,
+     "stalled": true,
+     "lastValidSession": {
+      "date": "2027-03-17",
+      "weight": 50,
+      "reps": [
+       9
+      ]
+     }
+    }
+   },
+   {
+    "sessions": [
+     {
+      "date": "2027-01-25",
+      "isDeload": false,
+      "sets": [
+       {
+        "reps": 5,
+        "weight": 100
+       }
+      ]
+     },
+     {
+      "date": "2027-02-22",
+      "isDeload": false,
+      "sets": [
+       {
+        "reps": 5,
+        "weight": 100
+       },
+       {
+        "reps": 5,
+        "weight": 105
+       }
+      ]
+     },
+     {
+      "date": "2027-03-10",
+      "isDeload": false,
+      "sets": [
+       {
+        "reps": 6,
+        "weight": 100
+       }
+      ]
+     }
+    ],
+    "progress": {
+     "nextTarget": {
+      "source": "engine",
+      "weight": 100,
+      "reps": [
+       6,
+       8
+      ],
+      "basedOn": {
+       "date": "2027-03-10",
+       "isDeload": false
+      },
+      "reason": "missing_sets"
+     },
+     "stalledSessions": 0,
+     "stalled": false,
+     "lastValidSession": {
+      "date": "2027-03-10",
+      "weight": 100,
+      "reps": [
+       6
+      ]
+     }
+    }
+   }
+  ],
+  "coachTarget": {
+   "read": {
+    "sets": [
+     {
+      "weight": 52.5,
+      "reps": 8
+     }
+    ],
+    "reason": "Try it",
+    "basedOnDate": "2027-03-17",
+    "setAtMs": 1
+   },
+   "active": {
+    "nextTarget": {
+     "source": "coach",
+     "reason": "Try it",
+     "basedOn": {
+      "date": "2027-03-17",
+      "isDeload": false
+     },
+     "weight": 52.5,
+     "reps": [
+      8
+     ]
+    },
+    "stalledSessions": 6,
+    "stalled": true,
+    "lastValidSession": {
+     "date": "2027-03-17",
+     "weight": 50,
+     "reps": [
+      9
+     ]
+    }
+   }
+  },
+  "streak": [
+   7,
+   0
+  ],
+  "weekRows": [
+   {
+    "week": "2027-W02",
+    "sessions": 0,
+    "deloadSessions": 0,
+    "hardSets": {}
+   },
+   {
+    "week": "2027-W03",
+    "sessions": 1,
+    "deloadSessions": 0,
+    "hardSets": {
+     "Chest": 2,
+     "Back": 2
+    }
+   },
+   {
+    "week": "2027-W04",
+    "sessions": 1,
+    "deloadSessions": 0,
+    "hardSets": {
+     "Chest": 2,
+     "Back": 2,
+     "Legs": 1
+    }
+   },
+   {
+    "week": "2027-W05",
+    "sessions": 1,
+    "deloadSessions": 0,
+    "hardSets": {
+     "Chest": 2,
+     "Back": 2
+    }
+   },
+   {
+    "week": "2027-W06",
+    "sessions": 1,
+    "deloadSessions": 0,
+    "hardSets": {
+     "Chest": 2,
+     "Back": 2
+    }
+   },
+   {
+    "week": "2027-W07",
+    "sessions": 1,
+    "deloadSessions": 1,
+    "hardSets": {}
+   },
+   {
+    "week": "2027-W08",
+    "sessions": 1,
+    "deloadSessions": 0,
+    "hardSets": {
+     "Chest": 2,
+     "Legs": 2
+    }
+   },
+   {
+    "week": "2027-W09",
+    "sessions": 1,
+    "deloadSessions": 0,
+    "hardSets": {
+     "Chest": 2,
+     "Back": 2
+    }
+   },
+   {
+    "week": "2027-W10",
+    "sessions": 2,
+    "deloadSessions": 0,
+    "hardSets": {
+     "Chest": 2,
+     "Back": 2,
+     "Legs": 1
+    }
+   },
+   {
+    "week": "2027-W11",
+    "sessions": 2,
+    "deloadSessions": 0,
+    "hardSets": {
+     "Chest": 2,
+     "Back": 3
+    }
+   }
+  ],
+  "deload": {
+   "suggested": false,
+   "reasons": [],
+   "weeksSinceDeload": 3
+  },
+  "logDayContext": {
+   "date": "2027-03-17",
+   "routineName": "Push",
+   "profile": {
+    "goal": "strength"
+   },
+   "library": [
+    {
+     "muscleGroup": "Legs",
+     "exercises": [
+      {
+       "name": "My Squat",
+       "target": "5-8 reps"
+      }
+     ]
+    }
+   ],
+   "exercises": [
+    {
+     "name": "My Bench",
+     "muscleGroup": "Chest",
+     "status": "done",
+     "sets": [
+      {
+       "reps": 11,
+       "weight": 62.5
+      },
+      {
+       "reps": 10,
+       "weight": 62.5
+      }
+     ],
+     "history": [
+      {
+       "date": "2027-03-15",
+       "sets": [
+        {
+         "reps": 11,
+         "weight": 62.5
+        },
+        {
+         "reps": 10,
+         "weight": 62.5
+        }
+       ]
+      },
+      {
+       "date": "2027-03-08",
+       "sets": [
+        {
+         "reps": 10,
+         "weight": 62.5
+        },
+        {
+         "reps": 10,
+         "weight": 62.5
+        }
+       ]
+      },
+      {
+       "date": "2027-03-01",
+       "sets": [
+        {
+         "reps": 10,
+         "weight": 62.5
+        },
+        {
+         "reps": 9,
+         "weight": 62.5
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "name": "My Row",
+     "muscleGroup": "Back",
+     "status": "done",
+     "sets": [
+      {
+       "reps": 9,
+       "weight": 50
+      }
+     ],
+     "history": [
+      {
+       "date": "2027-03-15",
+       "sets": [
+        {
+         "reps": 8,
+         "weight": 50
+        },
+        {
+         "reps": 8,
+         "weight": 50
+        }
+       ]
+      },
+      {
+       "date": "2027-03-08",
+       "sets": [
+        {
+         "reps": 8,
+         "weight": 50
+        },
+        {
+         "reps": 8,
+         "weight": 50
+        }
+       ]
+      },
+      {
+       "date": "2027-03-01",
+       "sets": [
+        {
+         "reps": 8,
+         "weight": 50
+        },
+        {
+         "reps": 8,
+         "weight": 50
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "routineContext": {
+   "routines": [
+    {
+     "name": "Push",
+     "exercises": [
+      {
+       "name": "My Bench",
+       "muscleGroup": "Chest",
+       "setStructure": "normal",
+       "target": "8-12 reps"
+      },
+      {
+       "name": "My Row",
+       "muscleGroup": "Back",
+       "setStructure": "normal",
+       "target": "8-12 reps"
+      },
+      {
+       "name": "My Squat",
+       "muscleGroup": "Legs",
+       "setStructure": "normal",
+       "target": "5-8 reps"
+      }
+     ]
+    }
+   ],
+   "weeklySummaries": [
+    {
+     "weekOf": "2027-03-15",
+     "totalSessions": 2,
+     "volumeByMuscle": {
+      "Chest": 2,
+      "Back": 3
+     },
+     "topLifts": [
+      {
+       "name": "My Bench",
+       "best": "62.5kg x 11"
+      },
+      {
+       "name": "My Row",
+       "best": "50kg x 9"
+      }
+     ]
+    },
+    {
+     "weekOf": "2027-03-08",
+     "totalSessions": 2,
+     "volumeByMuscle": {
+      "Chest": 2,
+      "Back": 2,
+      "Legs": 1
+     },
+     "topLifts": [
+      {
+       "name": "My Bench",
+       "best": "62.5kg x 10"
+      },
+      {
+       "name": "My Squat",
+       "best": "100kg x 6"
+      },
+      {
+       "name": "My Row",
+       "best": "50kg x 8"
+      }
+     ]
+    },
+    {
+     "weekOf": "2027-03-01",
+     "totalSessions": 1,
+     "volumeByMuscle": {
+      "Chest": 2,
+      "Back": 2
+     }
+    },
+    {
+     "weekOf": "2027-02-22",
+     "totalSessions": 1,
+     "volumeByMuscle": {
+      "Chest": 2,
+      "Legs": 2
+     }
+    },
+    {
+     "weekOf": "2027-02-15",
+     "totalSessions": 1,
+     "volumeByMuscle": {
+      "Chest": 1,
+      "Back": 1
+     }
+    },
+    {
+     "weekOf": "2027-02-08",
+     "totalSessions": 1,
+     "volumeByMuscle": {
+      "Chest": 2,
+      "Back": 2
+     }
+    },
+    {
+     "weekOf": "2027-02-01 (2-week avg)",
+     "totalSessions": 2,
+     "volumeByMuscle": {
+      "Chest": 4,
+      "Back": 4,
+      "Legs": 1
+     }
+    },
+    {
+     "weekOf": "2027-01-18 (2-week avg)",
+     "totalSessions": 1,
+     "volumeByMuscle": {
+      "Chest": 2,
+      "Back": 2
+     }
+    }
+   ],
+   "profile": {
+    "goal": "strength"
+   },
+   "facts": [
+    {
+     "id": "v:CH",
+     "t": "v",
+     "g": "CH",
+     "w": 2
+    },
+    {
+     "id": "v:BK",
+     "t": "v",
+     "g": "BK",
+     "w": 2
+    },
+    {
+     "id": "a",
+     "t": "a",
+     "w": 9,
+     "targ": 0
+    },
+    {
+     "id": "g",
+     "t": "g",
+     "goal": "Strength"
+    }
+   ],
+   "library": [
+    {
+     "muscleGroup": "Chest",
+     "exercises": [
+      {
+       "name": "My Bench",
+       "target": "8-12 reps"
+      }
+     ]
+    },
+    {
+     "muscleGroup": "Back",
+     "exercises": [
+      {
+       "name": "My Row",
+       "target": "8-12 reps"
+      }
+     ]
+    },
+    {
+     "muscleGroup": "Legs",
+     "exercises": [
+      {
+       "name": "My Squat",
+       "target": "5-8 reps"
+      }
+     ]
+    }
+   ]
+  },
+  "libraryContext": {
+   "profile": {},
+   "windowWeeks": 8,
+   "muscles": [
+    {
+     "muscleGroup": "Chest",
+     "avgWeeklySets": 2,
+     "exercises": [
+      {
+       "name": "My Bench",
+       "target": "8-12 reps",
+       "inRoutines": [
+        "Push"
+       ],
+       "lastDone": "2027-03-15"
+      }
+     ]
+    },
+    {
+     "muscleGroup": "Back",
+     "avgWeeklySets": 1.9,
+     "exercises": [
+      {
+       "name": "My Row",
+       "target": "8-12 reps",
+       "inRoutines": [
+        "Push"
+       ],
+       "lastDone": "2027-03-17"
+      }
+     ]
+    },
+    {
+     "muscleGroup": "Legs",
+     "avgWeeklySets": 0.5,
+     "exercises": [
+      {
+       "name": "My Squat",
+       "target": "5-8 reps",
+       "inRoutines": [
+        "Push"
+       ],
+       "lastDone": "2027-03-10"
+      }
+     ]
+    },
+    {
+     "muscleGroup": "Shoulders",
+     "avgWeeklySets": 0,
+     "exercises": []
+    },
+    {
+     "muscleGroup": "Biceps",
+     "avgWeeklySets": 0,
+     "exercises": []
+    },
+    {
+     "muscleGroup": "Triceps",
+     "avgWeeklySets": 0,
+     "exercises": []
+    },
+    {
+     "muscleGroup": "Abs",
+     "avgWeeklySets": 0,
+     "exercises": []
+    },
+    {
+     "muscleGroup": "Cardio",
+     "avgWeeklySets": 0,
+     "exercises": []
+    },
+    {
+     "muscleGroup": "Other",
+     "avgWeeklySets": 0,
+     "exercises": []
+    }
+   ]
+  }
+ },
+ "readTools": {
+  "list_routines": {
+   "returned": 1,
+   "truncated": false,
+   "routines": [
+    {
+     "id": "push",
+     "name": "Push",
+     "order": 0,
+     "exercises": [
+      {
+       "id": "bench",
+       "name": "My Bench",
+       "muscleGroup": "Chest",
+       "setStructure": "normal"
+      },
+      {
+       "id": "row",
+       "name": "My Row",
+       "muscleGroup": "Back",
+       "setStructure": "normal"
+      },
+      {
+       "id": "squat",
+       "name": "My Squat",
+       "muscleGroup": "Legs",
+       "setStructure": "normal"
+      }
+     ]
+    }
+   ]
+  },
+  "get_routine": {
+   "id": "push",
+   "name": "Push",
+   "order": 0,
+   "exercises": [
+    {
+     "id": "bench",
+     "name": "My Bench",
+     "muscleGroup": "Chest",
+     "setStructure": "normal",
+     "progressiveOverload": "8-12 reps",
+     "repRange": {
+      "min": 8,
+      "max": 12
+     },
+     "loadIncrementKg": 2.5
+    },
+    {
+     "id": "row",
+     "name": "My Row",
+     "muscleGroup": "Back",
+     "setStructure": "normal",
+     "progressiveOverload": "8-12 reps",
+     "repRange": {
+      "min": 8,
+      "max": 12
+     }
+    },
+    {
+     "id": "squat",
+     "name": "My Squat",
+     "muscleGroup": "Legs",
+     "setStructure": "normal",
+     "progressiveOverload": "5-8 reps",
+     "repRange": {
+      "min": 5,
+      "max": 8
+     }
+    }
+   ]
+  },
+  "list_exercises": {
+   "returned": 3,
+   "truncated": false,
+   "exercises": [
+    {
+     "id": "bench",
+     "name": "My Bench",
+     "muscleGroup": "Chest",
+     "progressiveOverload": "8-12 reps",
+     "loadIncrementKg": 2.5
+    },
+    {
+     "id": "row",
+     "name": "My Row",
+     "muscleGroup": "Back",
+     "progressiveOverload": "8-12 reps"
+    },
+    {
+     "id": "squat",
+     "name": "My Squat",
+     "muscleGroup": "Legs",
+     "progressiveOverload": "5-8 reps"
+    }
+   ]
+  },
+  "get_recent_logs": {
+   "days": 30,
+   "from": "2027-02-15",
+   "returned": 7,
+   "truncated": false,
+   "logs": [
+    {
+     "date": "2027-03-17",
+     "routineId": "push",
+     "routineName": "Push",
+     "isDeload": false,
+     "sessionOpen": true,
+     "exercises": [
+      {
+       "exerciseId": "bench",
+       "name": "My Bench",
+       "muscleGroup": "Chest",
+       "setStructure": "normal",
+       "status": "planned",
+       "sets": [
+        {
+         "reps": 11,
+         "weight": 62.5
+        },
+        {
+         "reps": 10,
+         "weight": 62.5
+        }
+       ]
+      },
+      {
+       "exerciseId": "row",
+       "name": "My Row",
+       "muscleGroup": "Back",
+       "setStructure": "normal",
+       "status": "performed",
+       "sets": [
+        {
+         "reps": 9,
+         "weight": 50
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "date": "2027-03-15",
+     "routineId": "push",
+     "routineName": "Push",
+     "isDeload": false,
+     "notes": "good",
+     "duration": 50,
+     "exercises": [
+      {
+       "exerciseId": "bench",
+       "name": "My Bench",
+       "muscleGroup": "Chest",
+       "setStructure": "normal",
+       "status": "performed",
+       "sets": [
+        {
+         "reps": 11,
+         "weight": 62.5
+        },
+        {
+         "reps": 10,
+         "weight": 62.5
+        }
+       ]
+      },
+      {
+       "exerciseId": "row",
+       "name": "My Row",
+       "muscleGroup": "Back",
+       "setStructure": "normal",
+       "status": "performed",
+       "sets": [
+        {
+         "reps": 8,
+         "weight": 50
+        },
+        {
+         "reps": 8,
+         "weight": 50
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "date": "2027-03-10",
+     "routineId": "push",
+     "routineName": "Push",
+     "isDeload": false,
+     "exercises": [
+      {
+       "exerciseId": "bench",
+       "name": "My Bench",
+       "muscleGroup": "Chest",
+       "setStructure": "normal",
+       "status": "planned",
+       "sets": [
+        {
+         "reps": 10,
+         "weight": 62.5
+        },
+        {
+         "reps": 10,
+         "weight": 62.5
+        }
+       ]
+      },
+      {
+       "exerciseId": "squat",
+       "name": "My Squat",
+       "muscleGroup": "Legs",
+       "setStructure": "normal",
+       "status": "performed",
+       "sets": [
+        {
+         "reps": 6,
+         "weight": 100
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "date": "2027-03-08",
+     "routineId": "push",
+     "routineName": "Push",
+     "isDeload": false,
+     "exercises": [
+      {
+       "exerciseId": "bench",
+       "name": "My Bench",
+       "muscleGroup": "Chest",
+       "setStructure": "normal",
+       "status": "performed",
+       "sets": [
+        {
+         "reps": 10,
+         "weight": 62.5
+        },
+        {
+         "reps": 10,
+         "weight": 62.5
+        }
+       ]
+      },
+      {
+       "exerciseId": "row",
+       "name": "My Row",
+       "muscleGroup": "Back",
+       "setStructure": "normal",
+       "status": "performed",
+       "sets": [
+        {
+         "reps": 8,
+         "weight": 50
+        },
+        {
+         "reps": 8,
+         "weight": 50
+        }
+       ]
+      },
+      {
+       "exerciseId": "squat",
+       "name": "My Squat",
+       "muscleGroup": "Legs",
+       "setStructure": "normal",
+       "status": "performed",
+       "sets": []
+      }
+     ]
+    },
+    {
+     "date": "2027-03-01",
+     "routineId": "push",
+     "routineName": "Push",
+     "isDeload": false,
+     "exercises": [
+      {
+       "exerciseId": "bench",
+       "name": "My Bench",
+       "muscleGroup": "Chest",
+       "setStructure": "normal",
+       "status": "performed",
+       "sets": [
+        {
+         "reps": 10,
+         "weight": 62.5
+        },
+        {
+         "reps": 9,
+         "weight": 62.5
+        }
+       ]
+      },
+      {
+       "exerciseId": "row",
+       "name": "My Row",
+       "muscleGroup": "Back",
+       "setStructure": "normal",
+       "status": "performed",
+       "sets": [
+        {
+         "reps": 8,
+         "weight": 50
+        },
+        {
+         "reps": 8,
+         "weight": 50
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "date": "2027-02-22",
+     "routineId": "push",
+     "routineName": "Push",
+     "isDeload": false,
+     "exercises": [
+      {
+       "exerciseId": "bench",
+       "name": "My Bench",
+       "muscleGroup": "Chest",
+       "setStructure": "normal",
+       "status": "performed",
+       "sets": [
+        {
+         "reps": 9,
+         "weight": 62.5
+        },
+        {
+         "reps": 8,
+         "weight": 62.5
+        }
+       ]
+      },
+      {
+       "exerciseId": "squat",
+       "name": "My Squat",
+       "muscleGroup": "Legs",
+       "setStructure": "normal",
+       "status": "performed",
+       "sets": [
+        {
+         "reps": 5,
+         "weight": 100
+        },
+        {
+         "reps": 5,
+         "weight": 105
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "date": "2027-02-15",
+     "routineId": "push",
+     "routineName": "Push",
+     "isDeload": true,
+     "exercises": [
+      {
+       "exerciseId": "bench",
+       "name": "My Bench",
+       "muscleGroup": "Chest",
+       "setStructure": "normal",
+       "status": "performed",
+       "sets": [
+        {
+         "reps": 6,
+         "weight": 40
+        }
+       ]
+      },
+      {
+       "exerciseId": "row",
+       "name": "My Row",
+       "muscleGroup": "Back",
+       "setStructure": "normal",
+       "status": "performed",
+       "sets": [
+        {
+         "reps": 6,
+         "weight": 30
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "get_exercise_history": {
+   "exerciseId": "bench",
+   "name": "My Bench",
+   "days": 120,
+   "from": "2026-11-17",
+   "returned": 10,
+   "truncated": true,
+   "sessions": [
+    {
+     "date": "2027-03-17",
+     "isDeload": false,
+     "status": "planned",
+     "sets": [
+      {
+       "reps": 11,
+       "weight": 62.5
+      },
+      {
+       "reps": 10,
+       "weight": 62.5
+      }
+     ]
+    },
+    {
+     "date": "2027-03-15",
+     "isDeload": false,
+     "status": "performed",
+     "sets": [
+      {
+       "reps": 11,
+       "weight": 62.5
+      },
+      {
+       "reps": 10,
+       "weight": 62.5
+      }
+     ]
+    },
+    {
+     "date": "2027-03-10",
+     "isDeload": false,
+     "status": "planned",
+     "sets": [
+      {
+       "reps": 10,
+       "weight": 62.5
+      },
+      {
+       "reps": 10,
+       "weight": 62.5
+      }
+     ]
+    },
+    {
+     "date": "2027-03-08",
+     "isDeload": false,
+     "status": "performed",
+     "sets": [
+      {
+       "reps": 10,
+       "weight": 62.5
+      },
+      {
+       "reps": 10,
+       "weight": 62.5
+      }
+     ]
+    },
+    {
+     "date": "2027-03-01",
+     "isDeload": false,
+     "status": "performed",
+     "sets": [
+      {
+       "reps": 10,
+       "weight": 62.5
+      },
+      {
+       "reps": 9,
+       "weight": 62.5
+      }
+     ]
+    },
+    {
+     "date": "2027-02-22",
+     "isDeload": false,
+     "status": "performed",
+     "sets": [
+      {
+       "reps": 9,
+       "weight": 62.5
+      },
+      {
+       "reps": 8,
+       "weight": 62.5
+      }
+     ]
+    },
+    {
+     "date": "2027-02-15",
+     "isDeload": true,
+     "status": "performed",
+     "sets": [
+      {
+       "reps": 6,
+       "weight": 40
+      }
+     ]
+    },
+    {
+     "date": "2027-02-08",
+     "isDeload": false,
+     "status": "performed",
+     "sets": [
+      {
+       "reps": 12,
+       "weight": 60
+      },
+      {
+       "reps": 12,
+       "weight": 60
+      }
+     ]
+    },
+    {
+     "date": "2027-02-01",
+     "isDeload": false,
+     "status": "performed",
+     "sets": [
+      {
+       "reps": 12,
+       "weight": 60
+      },
+      {
+       "reps": 12,
+       "weight": 60
+      }
+     ]
+    },
+    {
+     "date": "2027-01-25",
+     "isDeload": false,
+     "status": "performed",
+     "sets": [
+      {
+       "reps": 10,
+       "weight": 60
+      },
+      {
+       "reps": 9,
+       "weight": 60
+      }
+     ]
+    }
+   ]
+  },
+  "get_profile": {
+   "goal": "strength",
+   "daysPerWeekTarget": 3,
+   "language": "en"
+  },
+  "get_current_workout": {
+   "today": "2027-03-17",
+   "timeZone": "Europe/Berlin",
+   "session": {
+    "date": "2027-03-17",
+    "routineId": "push",
+    "routineName": "Push",
+    "sessionOpen": true,
+    "elapsedMin": 20,
+    "next": "bench",
+    "exercises": [
+     {
+      "exerciseId": "bench",
+      "name": "My Bench",
+      "muscleGroup": "Chest",
+      "setStructure": "normal",
+      "status": "planned",
+      "progressiveOverload": "8-12 reps",
+      "repRange": {
+       "min": 8,
+       "max": 12
+      },
+      "loadIncrementKg": 2.5,
+      "lastSession": {
+       "date": "2027-03-15",
+       "sets": [
+        {
+         "reps": 11,
+         "weight": 62.5
+        },
+        {
+         "reps": 10,
+         "weight": 62.5
+        }
+       ]
+      },
+      "nextTarget": {
+       "source": "engine",
+       "weight": 62.5,
+       "reps": [
+        11,
+        11
+       ],
+       "basedOn": {
+        "date": "2027-03-15",
+        "isDeload": false
+       },
+       "reason": "add_rep"
+      }
+     },
+     {
+      "exerciseId": "row",
+      "name": "My Row",
+      "muscleGroup": "Back",
+      "setStructure": "normal",
+      "status": "performed",
+      "sets": [
+       {
+        "setNumber": 1,
+        "reps": 9,
+        "weight": 50
+       }
+      ],
+      "progressiveOverload": "8-12 reps",
+      "repRange": {
+       "min": 8,
+       "max": 12
+      },
+      "lastSession": {
+       "date": "2027-03-15",
+       "sets": [
+        {
+         "reps": 8,
+         "weight": 50
+        },
+        {
+         "reps": 8,
+         "weight": 50
+        }
+       ]
+      },
+      "nextTarget": {
+       "source": "coach",
+       "reason": "Try it",
+       "basedOn": null,
+       "weight": 52.5,
+       "reps": [
+        8
+       ]
+      }
+     }
+    ]
+   }
+  },
+  "get_training_summary": {
+   "today": "2027-03-17",
+   "weeks": [
+    {
+     "week": "2027-W02",
+     "sessions": 0,
+     "deloadSessions": 0,
+     "hardSets": {}
+    },
+    {
+     "week": "2027-W03",
+     "sessions": 1,
+     "deloadSessions": 0,
+     "hardSets": {
+      "Chest": 2,
+      "Back": 2
+     }
+    },
+    {
+     "week": "2027-W04",
+     "sessions": 1,
+     "deloadSessions": 0,
+     "hardSets": {
+      "Chest": 2,
+      "Back": 2,
+      "Legs": 1
+     }
+    },
+    {
+     "week": "2027-W05",
+     "sessions": 1,
+     "deloadSessions": 0,
+     "hardSets": {
+      "Chest": 2,
+      "Back": 2
+     }
+    },
+    {
+     "week": "2027-W06",
+     "sessions": 1,
+     "deloadSessions": 0,
+     "hardSets": {
+      "Chest": 2,
+      "Back": 2
+     }
+    },
+    {
+     "week": "2027-W07",
+     "sessions": 1,
+     "deloadSessions": 1,
+     "hardSets": {}
+    },
+    {
+     "week": "2027-W08",
+     "sessions": 1,
+     "deloadSessions": 0,
+     "hardSets": {
+      "Chest": 2,
+      "Legs": 2
+     }
+    },
+    {
+     "week": "2027-W09",
+     "sessions": 1,
+     "deloadSessions": 0,
+     "hardSets": {
+      "Chest": 2,
+      "Back": 2
+     }
+    },
+    {
+     "week": "2027-W10",
+     "sessions": 2,
+     "deloadSessions": 0,
+     "hardSets": {
+      "Chest": 2,
+      "Back": 2,
+      "Legs": 1
+     }
+    },
+    {
+     "week": "2027-W11",
+     "sessions": 2,
+     "deloadSessions": 0,
+     "hardSets": {
+      "Chest": 2,
+      "Back": 3
+     }
+    }
+   ],
+   "exercises": [
+    {
+     "exerciseId": "bench",
+     "name": "My Bench",
+     "muscleGroup": "Chest",
+     "stalledSessions": 0,
+     "stalled": false,
+     "nextTarget": {
+      "source": "engine",
+      "weight": 62.5,
+      "reps": [
+       11,
+       11
+      ],
+      "basedOn": {
+       "date": "2027-03-15",
+       "isDeload": false
+      },
+      "reason": "add_rep"
+     },
+     "lastValidSession": {
+      "date": "2027-03-15",
+      "weight": 62.5,
+      "reps": [
+       11,
+       10
+      ]
+     }
+    },
+    {
+     "exerciseId": "row",
+     "name": "My Row",
+     "muscleGroup": "Back",
+     "stalledSessions": 6,
+     "stalled": true,
+     "nextTarget": {
+      "source": "coach",
+      "reason": "Try it",
+      "basedOn": {
+       "date": "2027-03-17",
+       "isDeload": false
+      },
+      "weight": 52.5,
+      "reps": [
+       8
+      ]
+     },
+     "lastValidSession": {
+      "date": "2027-03-17",
+      "weight": 50,
+      "reps": [
+       9
+      ]
+     }
+    },
+    {
+     "exerciseId": "squat",
+     "name": "My Squat",
+     "muscleGroup": "Legs",
+     "progressionSince": "2027-02-01",
+     "stalledSessions": 0,
+     "stalled": false,
+     "nextTarget": {
+      "source": "engine",
+      "weight": 100,
+      "reps": [
+       6,
+       5
+      ],
+      "basedOn": {
+       "date": "2027-03-10",
+       "isDeload": false
+      },
+      "reason": "missing_sets"
+     },
+     "lastValidSession": {
+      "date": "2027-03-10",
+      "weight": 100,
+      "reps": [
+       6
+      ]
+     }
+    }
+   ],
+   "deload": {
+    "suggested": false,
+    "reasons": [],
+    "weeksSinceDeload": 3
+   }
+  },
+  "get_week_status": {
+   "week": "2027-W11",
+   "monday": "2027-03-15",
+   "sunday": "2027-03-21",
+   "today": "2027-03-17",
+   "timeZone": "Europe/Berlin",
+   "daysPerWeekTarget": 3,
+   "sessionsDone": 2,
+   "sessionsRemaining": 1,
+   "routinesNotDone": [],
+   "truncated": false,
+   "days": [
+    {
+     "date": "2027-03-15",
+     "session": {
+      "routineId": "push",
+      "routineName": "Push",
+      "isDeload": false,
+      "status": "performed",
+      "routineBasis": "current",
+      "notes": "good",
+      "exercises": [
+       {
+        "exerciseId": "bench",
+        "name": "My Bench",
+        "status": "performed",
+        "sets": [
+         {
+          "reps": 11,
+          "weight": 62.5
+         },
+         {
+          "reps": 10,
+          "weight": 62.5
+         }
+        ]
+       },
+       {
+        "exerciseId": "row",
+        "name": "My Row",
+        "status": "performed",
+        "sets": [
+         {
+          "reps": 8,
+          "weight": 50
+         },
+         {
+          "reps": 8,
+          "weight": 50
+         }
+        ]
+       },
+       {
+        "exerciseId": "squat",
+        "name": "My Squat",
+        "status": "skipped"
+       }
+      ]
+     },
+     "scheduled": null
+    },
+    {
+     "date": "2027-03-16",
+     "session": null,
+     "scheduled": null
+    },
+    {
+     "date": "2027-03-17",
+     "session": {
+      "routineId": "push",
+      "routineName": "Push",
+      "isDeload": false,
+      "status": "performed",
+      "sessionOpen": true,
+      "routineBasis": "current",
+      "exercises": [
+       {
+        "exerciseId": "bench",
+        "name": "My Bench",
+        "status": "planned"
+       },
+       {
+        "exerciseId": "row",
+        "name": "My Row",
+        "status": "performed",
+        "sets": [
+         {
+          "reps": 9,
+          "weight": 50
+         }
+        ]
+       },
+       {
+        "exerciseId": "squat",
+        "name": "My Squat",
+        "status": "skipped"
+       }
+      ]
+     },
+     "scheduled": [
+      {
+       "kind": "routine",
+       "routineId": "push",
+       "routineName": "Push"
+      }
+     ]
+    },
+    {
+     "date": "2027-03-18",
+     "session": null,
+     "scheduled": null
+    },
+    {
+     "date": "2027-03-19",
+     "session": null,
+     "scheduled": null
+    },
+    {
+     "date": "2027-03-20",
+     "session": null,
+     "scheduled": null
+    },
+    {
+     "date": "2027-03-21",
+     "session": null,
+     "scheduled": null
+    }
+   ]
+  },
+  "get_week_status_previous": {
+   "week": "2027-W10",
+   "monday": "2027-03-08",
+   "sunday": "2027-03-14",
+   "today": "2027-03-17",
+   "timeZone": "Europe/Berlin",
+   "daysPerWeekTarget": 3,
+   "sessionsDone": 2,
+   "sessionsRemaining": 1,
+   "routinesNotDone": [],
+   "truncated": false,
+   "days": [
+    {
+     "date": "2027-03-08",
+     "session": {
+      "routineId": "push",
+      "routineName": "Push",
+      "isDeload": false,
+      "status": "performed",
+      "routineBasis": "current",
+      "exercises": [
+       {
+        "exerciseId": "bench",
+        "name": "My Bench",
+        "status": "performed",
+        "sets": [
+         {
+          "reps": 10,
+          "weight": 62.5
+         },
+         {
+          "reps": 10,
+          "weight": 62.5
+         }
+        ]
+       },
+       {
+        "exerciseId": "row",
+        "name": "My Row",
+        "status": "performed",
+        "sets": [
+         {
+          "reps": 8,
+          "weight": 50
+         },
+         {
+          "reps": 8,
+          "weight": 50
+         }
+        ]
+       },
+       {
+        "exerciseId": "squat",
+        "name": "My Squat",
+        "status": "performed",
+        "sets": []
+       }
+      ]
+     },
+     "scheduled": null
+    },
+    {
+     "date": "2027-03-09",
+     "session": null,
+     "scheduled": null
+    },
+    {
+     "date": "2027-03-10",
+     "session": {
+      "routineId": "push",
+      "routineName": "Push",
+      "isDeload": false,
+      "status": "performed",
+      "routineBasis": "current",
+      "exercises": [
+       {
+        "exerciseId": "bench",
+        "name": "My Bench",
+        "status": "planned"
+       },
+       {
+        "exerciseId": "squat",
+        "name": "My Squat",
+        "status": "performed",
+        "sets": [
+         {
+          "reps": 6,
+          "weight": 100
+         }
+        ]
+       },
+       {
+        "exerciseId": "row",
+        "name": "My Row",
+        "status": "skipped"
+       }
+      ]
+     },
+     "scheduled": null
+    },
+    {
+     "date": "2027-03-11",
+     "session": null,
+     "scheduled": null
+    },
+    {
+     "date": "2027-03-12",
+     "session": null,
+     "scheduled": null
+    },
+    {
+     "date": "2027-03-13",
+     "session": null,
+     "scheduled": null
+    },
+    {
+     "date": "2027-03-14",
+     "session": null,
+     "scheduled": null
+    }
+   ]
+  },
+  "get_health": {
+   "from": "2027-02-16",
+   "to": "2027-03-17",
+   "today": "2027-03-17",
+   "timeZone": "Europe/Berlin",
+   "returned": 0,
+   "truncated": false,
+   "days": []
+  }
+ },
+ "flow": {
+  "answers": [
+   {
+    "ok": true,
+    "date": "2027-01-15",
+    "routineId": "push-day",
+    "routineName": "Push Day",
+    "exercises": [
+     {
+      "exerciseId": "bench-press_chest",
+      "name": "Bench Press",
+      "status": "planned",
+      "setStructure": "superset"
+     },
+     {
+      "exerciseId": "dips_triceps",
+      "name": "Dips",
+      "status": "planned",
+      "setStructure": "normal"
+     }
+    ],
+    "next": {
+     "exerciseId": "bench-press_chest",
+     "name": "Bench Press"
+    }
+   },
+   {
+    "today": "2027-01-15",
+    "timeZone": "Europe/Berlin",
+    "session": {
+     "date": "2027-01-15",
+     "routineId": "push-day",
+     "routineName": "Push Day",
+     "sessionOpen": true,
+     "elapsedMin": 0,
+     "next": "bench-press_chest",
+     "exercises": [
+      {
+       "exerciseId": "bench-press_chest",
+       "name": "Bench Press",
+       "muscleGroup": "Chest",
+       "setStructure": "superset",
+       "groupIncomplete": true,
+       "status": "planned",
+       "exerciseSetup": "Flat",
+       "progressiveOverload": "6-8",
+       "repRange": {
+        "min": 6,
+        "max": 8
+       },
+       "warmupTemplate": "HEAVY_BARBELL",
+       "lastSession": {
+        "date": "2027-01-08",
+        "sets": [
+         {
+          "reps": 8,
+          "weight": 80
+         },
+         {
+          "reps": 7,
+          "weight": 80
+         }
+        ]
+       },
+       "nextTarget": {
+        "source": "engine",
+        "weight": 80,
+        "reps": [
+         8,
+         8
+        ],
+        "basedOn": {
+         "date": "2027-01-08",
+         "isDeload": false
+        },
+        "reason": "add_rep"
+       }
+      },
+      {
+       "exerciseId": "dips_triceps",
+       "name": "Dips",
+       "muscleGroup": "Triceps",
+       "setStructure": "normal",
+       "status": "planned",
+       "repRange": null,
+       "lastSession": {
+        "date": "2027-01-08",
+        "sets": [
+         {
+          "reps": 10,
+          "weight": 0
+         }
+        ]
+       },
+       "nextTarget": {
+        "source": "engine",
+        "weight": null,
+        "reps": null,
+        "basedOn": null,
+        "reason": "no_range"
+       }
+      }
+     ]
+    }
+   },
+   {
+    "ok": true,
+    "changed": true,
+    "date": "2027-01-15",
+    "exercise": {
+     "exerciseId": "bench-press_chest",
+     "name": "Bench Press",
+     "sets": [
+      {
+       "setNumber": 1,
+       "weight": 82.5,
+       "reps": 8
+      }
+     ]
+    },
+    "personalRecord": {
+     "weight": 82.5,
+     "reps": 8
+    },
+    "newPersonalRecord": true,
+    "next": {
+     "exerciseId": "dips_triceps",
+     "name": "Dips"
+    }
+   },
+   {
+    "ok": true,
+    "changed": true,
+    "date": "2027-01-15",
+    "exercise": {
+     "exerciseId": "bench-press_chest",
+     "name": "Bench Press",
+     "sets": [
+      {
+       "setNumber": 1,
+       "weight": 82.5,
+       "reps": 8
+      },
+      {
+       "setNumber": 2,
+       "weight": 82.5,
+       "reps": 7
+      }
+     ]
+    },
+    "personalRecord": {
+     "weight": 82.5,
+     "reps": 8
+    },
+    "newPersonalRecord": false,
+    "next": {
+     "exerciseId": "dips_triceps",
+     "name": "Dips"
+    }
+   },
+   {
+    "ok": true,
+    "changed": true,
+    "date": "2027-01-15",
+    "exercise": {
+     "exerciseId": "bench-press_chest",
+     "name": "Bench Press",
+     "sets": [
+      {
+       "setNumber": 1,
+       "weight": 82.5,
+       "reps": 8
+      },
+      {
+       "setNumber": 2,
+       "weight": 82.5,
+       "reps": 6
+      }
+     ]
+    },
+    "personalRecord": {
+     "weight": 82.5,
+     "reps": 8
+    },
+    "newPersonalRecord": false,
+    "next": {
+     "exerciseId": "dips_triceps",
+     "name": "Dips"
+    }
+   },
+   {
+    "ok": true,
+    "changed": false,
+    "date": "2027-01-15",
+    "exercise": {
+     "exerciseId": "bench-press_chest",
+     "name": "Bench Press",
+     "sets": [
+      {
+       "setNumber": 1,
+       "weight": 82.5,
+       "reps": 8
+      },
+      {
+       "setNumber": 2,
+       "weight": 82.5,
+       "reps": 6
+      }
+     ]
+    },
+    "personalRecord": {
+     "weight": 82.5,
+     "reps": 8
+    },
+    "newPersonalRecord": false,
+    "next": {
+     "exerciseId": "dips_triceps",
+     "name": "Dips"
+    }
+   },
+   {
+    "ok": true,
+    "changed": true,
+    "date": "2027-01-15",
+    "from": "2027-01-08",
+    "exercise": {
+     "exerciseId": "dips_triceps",
+     "name": "Dips",
+     "sets": [
+      {
+       "setNumber": 1,
+       "weight": 0,
+       "reps": 10
+      }
+     ]
+    },
+    "personalRecord": null,
+    "newPersonalRecord": false,
+    "next": null
+   },
+   {
+    "ok": true,
+    "changed": true,
+    "date": "2027-01-15",
+    "removedSet": {
+     "setNumber": 1,
+     "weight": 0,
+     "reps": 10
+    },
+    "exercise": {
+     "exerciseId": "dips_triceps",
+     "name": "Dips",
+     "status": "planned",
+     "sets": []
+    },
+    "personalRecord": null,
+    "next": {
+     "exerciseId": "dips_triceps",
+     "name": "Dips"
+    }
+   },
+   {
+    "ok": true,
+    "changed": true,
+    "date": "2027-01-15",
+    "exercise": {
+     "exerciseId": "dips_triceps",
+     "name": "Dips",
+     "sets": [
+      {
+       "setNumber": 1,
+       "weight": 0,
+       "reps": 12
+      }
+     ]
+    },
+    "personalRecord": null,
+    "newPersonalRecord": false,
+    "next": null
+   },
+   {
+    "ok": true,
+    "changed": true,
+    "date": "2027-01-15",
+    "added": {
+     "exerciseId": "row_back",
+     "name": "Row",
+     "index": 2
+    },
+    "exercises": [
+     {
+      "exerciseId": "bench-press_chest",
+      "name": "Bench Press",
+      "status": "performed",
+      "setStructure": "superset"
+     },
+     {
+      "exerciseId": "dips_triceps",
+      "name": "Dips",
+      "status": "performed",
+      "setStructure": "normal"
+     },
+     {
+      "exerciseId": "row_back",
+      "name": "Row",
+      "status": "planned",
+      "setStructure": "normal"
+     }
+    ],
+    "next": {
+     "exerciseId": "row_back",
+     "name": "Row"
+    }
+   },
+   {
+    "ok": true,
+    "changed": true,
+    "date": "2027-01-15",
+    "exercise": {
+     "exerciseId": "row_back",
+     "name": "Row",
+     "sets": [
+      {
+       "setNumber": 1,
+       "weight": 55,
+       "reps": 10
+      }
+     ]
+    },
+    "personalRecord": {
+     "weight": 55,
+     "reps": 10
+    },
+    "newPersonalRecord": true,
+    "next": null
+   },
+   {
+    "ok": true,
+    "changed": true,
+    "date": "2027-01-15",
+    "removed": {
+     "exerciseId": "row_back",
+     "name": "Row",
+     "setsRemoved": 1
+    },
+    "ungrouped": [],
+    "personalRecord": {
+     "weight": 50,
+     "reps": 10
+    },
+    "exercises": [
+     {
+      "exerciseId": "bench-press_chest",
+      "name": "Bench Press",
+      "status": "performed",
+      "setStructure": "superset"
+     },
+     {
+      "exerciseId": "dips_triceps",
+      "name": "Dips",
+      "status": "performed",
+      "setStructure": "normal"
+     }
+    ],
+    "next": null
+   },
+   {
+    "ok": true,
+    "changed": true,
+    "date": "2027-01-15",
+    "added": {
+     "exerciseId": "fly_chest",
+     "name": "Fly",
+     "index": 2
+    },
+    "exercises": [
+     {
+      "exerciseId": "bench-press_chest",
+      "name": "Bench Press",
+      "status": "performed",
+      "setStructure": "superset"
+     },
+     {
+      "exerciseId": "dips_triceps",
+      "name": "Dips",
+      "status": "performed",
+      "setStructure": "normal"
+     },
+     {
+      "exerciseId": "fly_chest",
+      "name": "Fly",
+      "status": "planned",
+      "setStructure": "normal"
+     }
+    ],
+    "next": {
+     "exerciseId": "fly_chest",
+     "name": "Fly"
+    }
+   },
+   {
+    "ok": true,
+    "changed": true,
+    "date": "2027-01-15",
+    "replaced": {
+     "exerciseId": "fly_chest",
+     "newExerciseId": "curl_biceps",
+     "index": 2
+    },
+    "exercises": [
+     {
+      "exerciseId": "bench-press_chest",
+      "name": "Bench Press",
+      "status": "performed",
+      "setStructure": "superset"
+     },
+     {
+      "exerciseId": "dips_triceps",
+      "name": "Dips",
+      "status": "performed",
+      "setStructure": "normal"
+     },
+     {
+      "exerciseId": "curl_biceps",
+      "name": "Curl",
+      "status": "planned",
+      "setStructure": "normal"
+     }
+    ],
+    "next": {
+     "exerciseId": "curl_biceps",
+     "name": "Curl"
+    }
+   },
+   {
+    "ok": true,
+    "changed": true,
+    "date": "2027-01-15",
+    "exercises": [
+     {
+      "exerciseId": "curl_biceps",
+      "name": "Curl",
+      "status": "planned",
+      "setStructure": "normal"
+     },
+     {
+      "exerciseId": "bench-press_chest",
+      "name": "Bench Press",
+      "status": "performed",
+      "setStructure": "superset"
+     },
+     {
+      "exerciseId": "dips_triceps",
+      "name": "Dips",
+      "status": "performed",
+      "setStructure": "normal"
+     }
+    ],
+    "next": {
+     "exerciseId": "curl_biceps",
+     "name": "Curl"
+    }
+   },
+   {
+    "today": "2027-01-15",
+    "timeZone": "Europe/Berlin",
+    "session": {
+     "date": "2027-01-15",
+     "routineId": "push-day",
+     "routineName": "Push Day",
+     "sessionOpen": true,
+     "elapsedMin": 0,
+     "next": "curl_biceps",
+     "exercises": [
+      {
+       "exerciseId": "curl_biceps",
+       "name": "Curl",
+       "muscleGroup": "Biceps",
+       "setStructure": "normal",
+       "status": "planned",
+       "repRange": null,
+       "lastSession": null,
+       "nextTarget": {
+        "source": "engine",
+        "weight": null,
+        "reps": null,
+        "basedOn": null,
+        "reason": "no_range"
+       }
+      },
+      {
+       "exerciseId": "bench-press_chest",
+       "name": "Bench Press",
+       "muscleGroup": "Chest",
+       "setStructure": "superset",
+       "groupIncomplete": true,
+       "status": "performed",
+       "sets": [
+        {
+         "setNumber": 1,
+         "reps": 8,
+         "weight": 82.5
+        },
+        {
+         "setNumber": 2,
+         "reps": 6,
+         "weight": 82.5
+        }
+       ],
+       "exerciseSetup": "Flat",
+       "progressiveOverload": "6-8",
+       "repRange": {
+        "min": 6,
+        "max": 8
+       },
+       "warmupTemplate": "HEAVY_BARBELL",
+       "lastSession": {
+        "date": "2027-01-08",
+        "sets": [
+         {
+          "reps": 8,
+          "weight": 80
+         },
+         {
+          "reps": 7,
+          "weight": 80
+         }
+        ]
+       },
+       "nextTarget": {
+        "source": "engine",
+        "weight": 80,
+        "reps": [
+         8,
+         8
+        ],
+        "basedOn": {
+         "date": "2027-01-08",
+         "isDeload": false
+        },
+        "reason": "add_rep"
+       }
+      },
+      {
+       "exerciseId": "dips_triceps",
+       "name": "Dips",
+       "muscleGroup": "Triceps",
+       "setStructure": "normal",
+       "status": "performed",
+       "sets": [
+        {
+         "setNumber": 1,
+         "reps": 12,
+         "weight": 0
+        }
+       ],
+       "repRange": null,
+       "lastSession": {
+        "date": "2027-01-08",
+        "sets": [
+         {
+          "reps": 10,
+          "weight": 0
+         }
+        ]
+       },
+       "nextTarget": {
+        "source": "engine",
+        "weight": null,
+        "reps": null,
+        "basedOn": null,
+        "reason": "no_range"
+       }
+      }
+     ]
+    }
+   },
+   {
+    "error": "session_open: A workout session is already open: the log of 2027-01-15. Nothing was written. Continue it with log_set, or close it with finish_workout."
+   },
+   {
+    "ok": true,
+    "date": "2027-01-15",
+    "performed": 2,
+    "planned": 1,
+    "duration": 45,
+    "coachNotes": "Solid."
+   },
+   {
+    "error": "no_session: No workout session is open. Nothing was written. Call start_workout first."
+   },
+   {
+    "ok": true,
+    "changed": true,
+    "exerciseId": "bench-press_chest",
+    "coachTarget": {
+     "sets": [
+      {
+       "weight": 82.5,
+       "reps": 6
+      },
+      {
+       "weight": 82.5,
+       "reps": 6
+      }
+     ],
+     "reason": "Next step",
+     "basedOnDate": "2027-01-15",
+     "setAtMs": 1800002700000
+    }
+   },
+   {
+    "ok": true,
+    "changed": true,
+    "date": "2027-01-15",
+    "isDeload": true,
+    "entries": [
+     {
+      "exerciseId": "bench-press_chest",
+      "name": "Bench Press",
+      "result": "restored",
+      "personalRecord": {
+       "weight": 80,
+       "reps": 8
+      }
+     },
+     {
+      "exerciseId": "dips_triceps",
+      "name": "Dips",
+      "result": "restored",
+      "personalRecord": null
+     }
+    ]
+   },
+   {
+    "ok": true,
+    "changed": true,
+    "date": "2027-01-15",
+    "isDeload": false,
+    "entries": [
+     {
+      "exerciseId": "bench-press_chest",
+      "name": "Bench Press",
+      "result": "replanned",
+      "personalRecord": {
+       "weight": 82.5,
+       "reps": 8
+      }
+     },
+     {
+      "exerciseId": "dips_triceps",
+      "name": "Dips",
+      "result": "replanned",
+      "personalRecord": null
+     }
+    ]
+   },
+   {
+    "today": "2027-01-15",
+    "timeZone": "Europe/Berlin",
+    "session": null
+   },
+   {
+    "week": "2027-W02",
+    "monday": "2027-01-11",
+    "sunday": "2027-01-17",
+    "today": "2027-01-15",
+    "timeZone": "Europe/Berlin",
+    "daysPerWeekTarget": null,
+    "sessionsDone": 1,
+    "sessionsRemaining": null,
+    "routinesNotDone": [],
+    "truncated": false,
+    "days": [
+     {
+      "date": "2027-01-11",
+      "session": null,
+      "scheduled": null
+     },
+     {
+      "date": "2027-01-12",
+      "session": null,
+      "scheduled": null
+     },
+     {
+      "date": "2027-01-13",
+      "session": null,
+      "scheduled": null
+     },
+     {
+      "date": "2027-01-14",
+      "session": null,
+      "scheduled": null
+     },
+     {
+      "date": "2027-01-15",
+      "session": {
+       "routineId": "push-day",
+       "routineName": "Push Day",
+       "isDeload": false,
+       "status": "performed",
+       "routineBasis": "current",
+       "exercises": [
+        {
+         "exerciseId": "curl_biceps",
+         "name": "Curl",
+         "status": "planned",
+         "inRoutine": false
+        },
+        {
+         "exerciseId": "bench-press_chest",
+         "name": "Bench Press",
+         "status": "performed",
+         "sets": [
+          {
+           "reps": 8,
+           "weight": 82.5
+          },
+          {
+           "reps": 6,
+           "weight": 82.5
+          }
+         ]
+        },
+        {
+         "exerciseId": "dips_triceps",
+         "name": "Dips",
+         "status": "performed",
+         "sets": [
+          {
+           "reps": 12,
+           "weight": 0
+          }
+         ]
+        }
+       ]
+      },
+      "scheduled": [
+       {
+        "kind": "routine",
+        "routineId": "push-day",
+        "routineName": "Push Day"
+       }
+      ]
+     },
+     {
+      "date": "2027-01-16",
+      "session": null,
+      "scheduled": null
+     },
+     {
+      "date": "2027-01-17",
+      "session": null,
+      "scheduled": null
+     }
+    ]
+   },
+   {
+    "days": 14,
+    "from": "2027-01-01",
+    "returned": 3,
+    "truncated": false,
+    "logs": [
+     {
+      "date": "2027-01-15",
+      "routineId": "push-day",
+      "routineName": "Push Day",
+      "isDeload": false,
+      "coachNotes": "Solid.",
+      "duration": 45,
+      "exercises": [
+       {
+        "exerciseId": "curl_biceps",
+        "name": "Curl",
+        "muscleGroup": "Biceps",
+        "setStructure": "normal",
+        "status": "planned",
+        "sets": []
+       },
+       {
+        "exerciseId": "bench-press_chest",
+        "name": "Bench Press",
+        "muscleGroup": "Chest",
+        "setStructure": "superset",
+        "status": "performed",
+        "sets": [
+         {
+          "reps": 8,
+          "weight": 82.5
+         },
+         {
+          "reps": 6,
+          "weight": 82.5
+         }
+        ]
+       },
+       {
+        "exerciseId": "dips_triceps",
+        "name": "Dips",
+        "muscleGroup": "Triceps",
+        "setStructure": "normal",
+        "status": "performed",
+        "sets": [
+         {
+          "reps": 12,
+          "weight": 0
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "date": "2027-01-10",
+      "isDeload": false,
+      "exercises": [
+       {
+        "exerciseId": "row_back",
+        "name": "Row",
+        "muscleGroup": "Back",
+        "setStructure": "normal",
+        "status": "performed",
+        "sets": [
+         {
+          "reps": 10,
+          "weight": 50
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "date": "2027-01-08",
+      "routineId": "push-day",
+      "routineName": "Push Day",
+      "isDeload": false,
+      "exercises": [
+       {
+        "exerciseId": "bench-press_chest",
+        "name": "Bench Press",
+        "muscleGroup": "Chest",
+        "setStructure": "normal",
+        "status": "performed",
+        "sets": [
+         {
+          "reps": 8,
+          "weight": 80
+         },
+         {
+          "reps": 7,
+          "weight": 80
+         }
+        ]
+       },
+       {
+        "exerciseId": "dips_triceps",
+        "name": "Dips",
+        "muscleGroup": "Triceps",
+        "setStructure": "normal",
+        "status": "performed",
+        "sets": [
+         {
+          "reps": 10,
+          "weight": 0
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "exerciseId": "bench-press_chest",
+    "name": "Bench Press",
+    "days": 120,
+    "from": "2026-09-17",
+    "returned": 2,
+    "truncated": false,
+    "sessions": [
+     {
+      "date": "2027-01-15",
+      "isDeload": false,
+      "status": "performed",
+      "sets": [
+       {
+        "reps": 8,
+        "weight": 82.5
+       },
+       {
+        "reps": 6,
+        "weight": 82.5
+       }
+      ]
+     },
+     {
+      "date": "2027-01-08",
+      "isDeload": false,
+      "status": "performed",
+      "sets": [
+       {
+        "reps": 8,
+        "weight": 80
+       },
+       {
+        "reps": 7,
+        "weight": 80
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "today": "2027-01-15",
+    "weeks": [
+     {
+      "week": "2027-W01",
+      "sessions": 2,
+      "deloadSessions": 0,
+      "hardSets": {
+       "Chest": 2,
+       "Triceps": 1,
+       "Back": 1
+      }
+     },
+     {
+      "week": "2027-W02",
+      "sessions": 1,
+      "deloadSessions": 0,
+      "hardSets": {
+       "Chest": 2,
+       "Triceps": 1
+      }
+     }
+    ],
+    "exercises": [
+     {
+      "exerciseId": "bench-press_chest",
+      "name": "Bench Press",
+      "muscleGroup": "Chest",
+      "stalledSessions": 0,
+      "stalled": false,
+      "nextTarget": {
+       "source": "coach",
+       "reason": "Next step",
+       "basedOn": {
+        "date": "2027-01-15",
+        "isDeload": false
+       },
+       "weight": 82.5,
+       "reps": [
+        6,
+        6
+       ]
+      },
+      "lastValidSession": {
+       "date": "2027-01-15",
+       "weight": 82.5,
+       "reps": [
+        8,
+        6
+       ]
+      }
+     },
+     {
+      "exerciseId": "dips_triceps",
+      "name": "Dips",
+      "muscleGroup": "Triceps",
+      "stalledSessions": 0,
+      "stalled": false,
+      "nextTarget": {
+       "source": "engine",
+       "weight": null,
+       "reps": null,
+       "basedOn": null,
+       "reason": "no_range"
+      },
+      "lastValidSession": {
+       "date": "2027-01-15",
+       "weight": 0,
+       "reps": [
+        12
+       ]
+      }
+     }
+    ],
+    "deload": {
+     "suggested": false,
+     "reasons": [],
+     "weeksSinceDeload": 1
+    }
+   }
+  ],
+  "writes": [
+   [
+    {
+     "kind": "create",
+     "path": "users/fake-owner/workoutLogs/2027-01-15",
+     "data": {
+      "id": "2027-01-15",
+      "date": "2027-01-15",
+      "routineId": "push-day",
+      "routineName": "Push Day",
+      "exercises": [
+       {
+        "id": "bench-press_chest-2027-01-15-0-1800000000000",
+        "exerciseId": "bench-press_chest",
+        "name": "Bench Press",
+        "muscleGroup": "Chest",
+        "exerciseSetup": "Flat",
+        "progressiveOverload": "6-8",
+        "sets": [
+         {
+          "id": "set-2027-01-15-bench-press_chest-0-1800000000000",
+          "reps": 8,
+          "weight": 80
+         },
+         {
+          "id": "set-2027-01-15-bench-press_chest-1-1800000000000",
+          "reps": 7,
+          "weight": 80
+         }
+        ],
+        "notes": "",
+        "warmupConfig": {
+         "template": "HEAVY_BARBELL"
+        },
+        "setStructure": "superset",
+        "performed": false
+       },
+       {
+        "id": "dips_triceps-2027-01-15-1-1800000000000",
+        "exerciseId": "dips_triceps",
+        "name": "Dips",
+        "muscleGroup": "Triceps",
+        "exerciseSetup": "",
+        "progressiveOverload": "",
+        "sets": [
+         {
+          "id": "set-2027-01-15-dips_triceps-0-1800000000000",
+          "reps": 10,
+          "weight": 0
+         }
+        ],
+        "notes": "",
+        "warmupConfig": {
+         "template": "BODYWEIGHT",
+         "isWeightedBodyweight": false
+        },
+        "performed": false
+       }
+      ],
+      "exerciseIds": [
+       "bench-press_chest",
+       "dips_triceps"
+      ],
+      "notes": "",
+      "isDeload": false,
+      "deloadApplied": false,
+      "sessionOpen": true,
+      "startedAt": 1800000000000
+     }
+    }
+   ],
+   [
+    {
+     "kind": "update",
+     "path": "users/fake-owner/workoutLogs/2027-01-15",
+     "data": {
+      "exercises": [
+       {
+        "id": "bench-press_chest-2027-01-15-0-1800000000000",
+        "exerciseId": "bench-press_chest",
+        "name": "Bench Press",
+        "muscleGroup": "Chest",
+        "exerciseSetup": "Flat",
+        "progressiveOverload": "6-8",
+        "sets": [
+         {
+          "id": "set-2027-01-15-bench-press_chest-0-1800000000000",
+          "reps": 8,
+          "weight": 82.5
+         }
+        ],
+        "notes": "",
+        "warmupConfig": {
+         "template": "HEAVY_BARBELL"
+        },
+        "setStructure": "superset",
+        "performed": true
+       },
+       {
+        "id": "dips_triceps-2027-01-15-1-1800000000000",
+        "exerciseId": "dips_triceps",
+        "name": "Dips",
+        "muscleGroup": "Triceps",
+        "exerciseSetup": "",
+        "progressiveOverload": "",
+        "sets": [
+         {
+          "id": "set-2027-01-15-dips_triceps-0-1800000000000",
+          "reps": 10,
+          "weight": 0
+         }
+        ],
+        "notes": "",
+        "warmupConfig": {
+         "template": "BODYWEIGHT",
+         "isWeightedBodyweight": false
+        },
+        "performed": false
+       }
+      ],
+      "exerciseIds": [
+       "bench-press_chest",
+       "dips_triceps"
+      ]
+     }
+    },
+    {
+     "kind": "set",
+     "path": "users/fake-owner/performanceEntries/bench-press_chest",
+     "data": {
+      "lastPerformedSets": [
+       {
+        "reps": 8,
+        "weight": 82.5
+       }
+      ],
+      "lastPerformedDate": 1799967600000,
+      "personalRecord": {
+       "reps": 8,
+       "weight": 82.5,
+       "date": 1799967600000,
+       "logId": "2027-01-15"
+      }
+     },
+     "options": {
+      "merge": true
+     }
+    }
+   ],
+   [
+    {
+     "kind": "update",
+     "path": "users/fake-owner/workoutLogs/2027-01-15",
+     "data": {
+      "exercises": [
+       {
+        "id": "bench-press_chest-2027-01-15-0-1800000000000",
+        "exerciseId": "bench-press_chest",
+        "name": "Bench Press",
+        "muscleGroup": "Chest",
+        "exerciseSetup": "Flat",
+        "progressiveOverload": "6-8",
+        "sets": [
+         {
+          "id": "set-2027-01-15-bench-press_chest-0-1800000000000",
+          "reps": 8,
+          "weight": 82.5
+         },
+         {
+          "id": "set-2027-01-15-bench-press_chest-1-1800000000000",
+          "reps": 7,
+          "weight": 82.5
+         }
+        ],
+        "notes": "",
+        "warmupConfig": {
+         "template": "HEAVY_BARBELL"
+        },
+        "setStructure": "superset",
+        "performed": true
+       },
+       {
+        "id": "dips_triceps-2027-01-15-1-1800000000000",
+        "exerciseId": "dips_triceps",
+        "name": "Dips",
+        "muscleGroup": "Triceps",
+        "exerciseSetup": "",
+        "progressiveOverload": "",
+        "sets": [
+         {
+          "id": "set-2027-01-15-dips_triceps-0-1800000000000",
+          "reps": 10,
+          "weight": 0
+         }
+        ],
+        "notes": "",
+        "warmupConfig": {
+         "template": "BODYWEIGHT",
+         "isWeightedBodyweight": false
+        },
+        "performed": false
+       }
+      ],
+      "exerciseIds": [
+       "bench-press_chest",
+       "dips_triceps"
+      ]
+     }
+    },
+    {
+     "kind": "set",
+     "path": "users/fake-owner/performanceEntries/bench-press_chest",
+     "data": {
+      "lastPerformedSets": [
+       {
+        "reps": 8,
+        "weight": 82.5
+       },
+       {
+        "reps": 7,
+        "weight": 82.5
+       }
+      ],
+      "lastPerformedDate": 1799967600000,
+      "personalRecord": {
+       "reps": 8,
+       "weight": 82.5,
+       "date": 1799967600000,
+       "logId": "2027-01-15"
+      }
+     },
+     "options": {
+      "merge": true
+     }
+    }
+   ],
+   [
+    {
+     "kind": "update",
+     "path": "users/fake-owner/workoutLogs/2027-01-15",
+     "data": {
+      "exercises": [
+       {
+        "id": "bench-press_chest-2027-01-15-0-1800000000000",
+        "exerciseId": "bench-press_chest",
+        "name": "Bench Press",
+        "muscleGroup": "Chest",
+        "exerciseSetup": "Flat",
+        "progressiveOverload": "6-8",
+        "sets": [
+         {
+          "id": "set-2027-01-15-bench-press_chest-0-1800000000000",
+          "reps": 8,
+          "weight": 82.5
+         },
+         {
+          "id": "set-2027-01-15-bench-press_chest-1-1800000000000",
+          "reps": 6,
+          "weight": 82.5
+         }
+        ],
+        "notes": "",
+        "warmupConfig": {
+         "template": "HEAVY_BARBELL"
+        },
+        "setStructure": "superset",
+        "performed": true
+       },
+       {
+        "id": "dips_triceps-2027-01-15-1-1800000000000",
+        "exerciseId": "dips_triceps",
+        "name": "Dips",
+        "muscleGroup": "Triceps",
+        "exerciseSetup": "",
+        "progressiveOverload": "",
+        "sets": [
+         {
+          "id": "set-2027-01-15-dips_triceps-0-1800000000000",
+          "reps": 10,
+          "weight": 0
+         }
+        ],
+        "notes": "",
+        "warmupConfig": {
+         "template": "BODYWEIGHT",
+         "isWeightedBodyweight": false
+        },
+        "performed": false
+       }
+      ],
+      "exerciseIds": [
+       "bench-press_chest",
+       "dips_triceps"
+      ]
+     }
+    },
+    {
+     "kind": "set",
+     "path": "users/fake-owner/performanceEntries/bench-press_chest",
+     "data": {
+      "lastPerformedSets": [
+       {
+        "reps": 8,
+        "weight": 82.5
+       },
+       {
+        "reps": 6,
+        "weight": 82.5
+       }
+      ],
+      "lastPerformedDate": 1799967600000,
+      "personalRecord": {
+       "reps": 8,
+       "weight": 82.5,
+       "date": 1799967600000,
+       "logId": "2027-01-15"
+      }
+     },
+     "options": {
+      "merge": true
+     }
+    }
+   ],
+   [
+    {
+     "kind": "update",
+     "path": "users/fake-owner/workoutLogs/2027-01-15",
+     "data": {
+      "exercises": [
+       {
+        "id": "bench-press_chest-2027-01-15-0-1800000000000",
+        "exerciseId": "bench-press_chest",
+        "name": "Bench Press",
+        "muscleGroup": "Chest",
+        "exerciseSetup": "Flat",
+        "progressiveOverload": "6-8",
+        "sets": [
+         {
+          "id": "set-2027-01-15-bench-press_chest-0-1800000000000",
+          "reps": 8,
+          "weight": 82.5
+         },
+         {
+          "id": "set-2027-01-15-bench-press_chest-1-1800000000000",
+          "reps": 6,
+          "weight": 82.5
+         }
+        ],
+        "notes": "",
+        "warmupConfig": {
+         "template": "HEAVY_BARBELL"
+        },
+        "setStructure": "superset",
+        "performed": true
+       },
+       {
+        "id": "dips_triceps-2027-01-15-1-1800000000000",
+        "exerciseId": "dips_triceps",
+        "name": "Dips",
+        "muscleGroup": "Triceps",
+        "exerciseSetup": "",
+        "progressiveOverload": "",
+        "sets": [
+         {
+          "id": "set-2027-01-15-dips_triceps-0-1800000000000",
+          "reps": 10,
+          "weight": 0
+         }
+        ],
+        "notes": "",
+        "warmupConfig": {
+         "template": "BODYWEIGHT",
+         "isWeightedBodyweight": false
+        },
+        "performed": true
+       }
+      ],
+      "exerciseIds": [
+       "bench-press_chest",
+       "dips_triceps"
+      ]
+     }
+    },
+    {
+     "kind": "set",
+     "path": "users/fake-owner/performanceEntries/dips_triceps",
+     "data": {
+      "lastPerformedSets": [],
+      "lastPerformedDate": 1799967600000
+     },
+     "options": {
+      "merge": true
+     }
+    }
+   ],
+   [
+    {
+     "kind": "update",
+     "path": "users/fake-owner/workoutLogs/2027-01-15",
+     "data": {
+      "exercises": [
+       {
+        "id": "bench-press_chest-2027-01-15-0-1800000000000",
+        "exerciseId": "bench-press_chest",
+        "name": "Bench Press",
+        "muscleGroup": "Chest",
+        "exerciseSetup": "Flat",
+        "progressiveOverload": "6-8",
+        "sets": [
+         {
+          "id": "set-2027-01-15-bench-press_chest-0-1800000000000",
+          "reps": 8,
+          "weight": 82.5
+         },
+         {
+          "id": "set-2027-01-15-bench-press_chest-1-1800000000000",
+          "reps": 6,
+          "weight": 82.5
+         }
+        ],
+        "notes": "",
+        "warmupConfig": {
+         "template": "HEAVY_BARBELL"
+        },
+        "setStructure": "superset",
+        "performed": true
+       },
+       {
+        "id": "dips_triceps-2027-01-15-1-1800000000000",
+        "exerciseId": "dips_triceps",
+        "name": "Dips",
+        "muscleGroup": "Triceps",
+        "exerciseSetup": "",
+        "progressiveOverload": "",
+        "sets": [
+         {
+          "id": "set-2027-01-15-dips_triceps-0-1800000000000",
+          "reps": 10,
+          "weight": 0
+         }
+        ],
+        "notes": "",
+        "warmupConfig": {
+         "template": "BODYWEIGHT",
+         "isWeightedBodyweight": false
+        },
+        "performed": false
+       }
+      ],
+      "exerciseIds": [
+       "bench-press_chest",
+       "dips_triceps"
+      ]
+     }
+    },
+    {
+     "kind": "set",
+     "path": "users/fake-owner/performanceEntries/dips_triceps",
+     "data": {
+      "lastPerformedSets": [],
+      "lastPerformedDate": 1799362800000
+     },
+     "options": {
+      "merge": true
+     }
+    }
+   ],
+   [
+    {
+     "kind": "update",
+     "path": "users/fake-owner/workoutLogs/2027-01-15",
+     "data": {
+      "exercises": [
+       {
+        "id": "bench-press_chest-2027-01-15-0-1800000000000",
+        "exerciseId": "bench-press_chest",
+        "name": "Bench Press",
+        "muscleGroup": "Chest",
+        "exerciseSetup": "Flat",
+        "progressiveOverload": "6-8",
+        "sets": [
+         {
+          "id": "set-2027-01-15-bench-press_chest-0-1800000000000",
+          "reps": 8,
+          "weight": 82.5
+         },
+         {
+          "id": "set-2027-01-15-bench-press_chest-1-1800000000000",
+          "reps": 6,
+          "weight": 82.5
+         }
+        ],
+        "notes": "",
+        "warmupConfig": {
+         "template": "HEAVY_BARBELL"
+        },
+        "setStructure": "superset",
+        "performed": true
+       },
+       {
+        "id": "dips_triceps-2027-01-15-1-1800000000000",
+        "exerciseId": "dips_triceps",
+        "name": "Dips",
+        "muscleGroup": "Triceps",
+        "exerciseSetup": "",
+        "progressiveOverload": "",
+        "sets": [
+         {
+          "id": "set-2027-01-15-dips_triceps-0-1800000000000",
+          "reps": 12,
+          "weight": 0
+         }
+        ],
+        "notes": "",
+        "warmupConfig": {
+         "template": "BODYWEIGHT",
+         "isWeightedBodyweight": false
+        },
+        "performed": true
+       }
+      ],
+      "exerciseIds": [
+       "bench-press_chest",
+       "dips_triceps"
+      ]
+     }
+    },
+    {
+     "kind": "set",
+     "path": "users/fake-owner/performanceEntries/dips_triceps",
+     "data": {
+      "lastPerformedSets": [],
+      "lastPerformedDate": 1799967600000
+     },
+     "options": {
+      "merge": true
+     }
+    }
+   ],
+   [
+    {
+     "kind": "update",
+     "path": "users/fake-owner/workoutLogs/2027-01-15",
+     "data": {
+      "exercises": [
+       {
+        "id": "bench-press_chest-2027-01-15-0-1800000000000",
+        "exerciseId": "bench-press_chest",
+        "name": "Bench Press",
+        "muscleGroup": "Chest",
+        "exerciseSetup": "Flat",
+        "progressiveOverload": "6-8",
+        "sets": [
+         {
+          "id": "set-2027-01-15-bench-press_chest-0-1800000000000",
+          "reps": 8,
+          "weight": 82.5
+         },
+         {
+          "id": "set-2027-01-15-bench-press_chest-1-1800000000000",
+          "reps": 6,
+          "weight": 82.5
+         }
+        ],
+        "notes": "",
+        "warmupConfig": {
+         "template": "HEAVY_BARBELL"
+        },
+        "setStructure": "superset",
+        "performed": true
+       },
+       {
+        "id": "dips_triceps-2027-01-15-1-1800000000000",
+        "exerciseId": "dips_triceps",
+        "name": "Dips",
+        "muscleGroup": "Triceps",
+        "exerciseSetup": "",
+        "progressiveOverload": "",
+        "sets": [
+         {
+          "id": "set-2027-01-15-dips_triceps-0-1800000000000",
+          "reps": 12,
+          "weight": 0
+         }
+        ],
+        "notes": "",
+        "warmupConfig": {
+         "template": "BODYWEIGHT",
+         "isWeightedBodyweight": false
+        },
+        "performed": true
+       },
+       {
+        "id": "row_back-2027-01-15-2-1800000000000",
+        "exerciseId": "row_back",
+        "name": "Row",
+        "muscleGroup": "Back",
+        "exerciseSetup": "",
+        "progressiveOverload": "",
+        "sets": [
+         {
+          "id": "set-2027-01-15-row_back-0-1800000000000",
+          "reps": 10,
+          "weight": 50
+         }
+        ],
+        "notes": "",
+        "warmupConfig": {
+         "template": "ISOLATION",
+         "isWeightedBodyweight": false
+        },
+        "performed": false
+       }
+      ],
+      "exerciseIds": [
+       "bench-press_chest",
+       "dips_triceps",
+       "row_back"
+      ]
+     }
+    }
+   ],
+   [
+    {
+     "kind": "update",
+     "path": "users/fake-owner/workoutLogs/2027-01-15",
+     "data": {
+      "exercises": [
+       {
+        "id": "bench-press_chest-2027-01-15-0-1800000000000",
+        "exerciseId": "bench-press_chest",
+        "name": "Bench Press",
+        "muscleGroup": "Chest",
+        "exerciseSetup": "Flat",
+        "progressiveOverload": "6-8",
+        "sets": [
+         {
+          "id": "set-2027-01-15-bench-press_chest-0-1800000000000",
+          "reps": 8,
+          "weight": 82.5
+         },
+         {
+          "id": "set-2027-01-15-bench-press_chest-1-1800000000000",
+          "reps": 6,
+          "weight": 82.5
+         }
+        ],
+        "notes": "",
+        "warmupConfig": {
+         "template": "HEAVY_BARBELL"
+        },
+        "setStructure": "superset",
+        "performed": true
+       },
+       {
+        "id": "dips_triceps-2027-01-15-1-1800000000000",
+        "exerciseId": "dips_triceps",
+        "name": "Dips",
+        "muscleGroup": "Triceps",
+        "exerciseSetup": "",
+        "progressiveOverload": "",
+        "sets": [
+         {
+          "id": "set-2027-01-15-dips_triceps-0-1800000000000",
+          "reps": 12,
+          "weight": 0
+         }
+        ],
+        "notes": "",
+        "warmupConfig": {
+         "template": "BODYWEIGHT",
+         "isWeightedBodyweight": false
+        },
+        "performed": true
+       },
+       {
+        "id": "row_back-2027-01-15-2-1800000000000",
+        "exerciseId": "row_back",
+        "name": "Row",
+        "muscleGroup": "Back",
+        "exerciseSetup": "",
+        "progressiveOverload": "",
+        "sets": [
+         {
+          "id": "set-2027-01-15-row_back-0-1800000000000",
+          "reps": 10,
+          "weight": 55
+         }
+        ],
+        "notes": "",
+        "warmupConfig": {
+         "template": "ISOLATION",
+         "isWeightedBodyweight": false
+        },
+        "performed": true
+       }
+      ],
+      "exerciseIds": [
+       "bench-press_chest",
+       "dips_triceps",
+       "row_back"
+      ]
+     }
+    },
+    {
+     "kind": "set",
+     "path": "users/fake-owner/performanceEntries/row_back",
+     "data": {
+      "lastPerformedSets": [
+       {
+        "reps": 10,
+        "weight": 55
+       }
+      ],
+      "lastPerformedDate": 1799967600000,
+      "personalRecord": {
+       "reps": 10,
+       "weight": 55,
+       "date": 1799967600000,
+       "logId": "2027-01-15"
+      }
+     },
+     "options": {
+      "merge": true
+     }
+    }
+   ],
+   [
+    {
+     "kind": "update",
+     "path": "users/fake-owner/workoutLogs/2027-01-15",
+     "data": {
+      "exercises": [
+       {
+        "id": "bench-press_chest-2027-01-15-0-1800000000000",
+        "exerciseId": "bench-press_chest",
+        "name": "Bench Press",
+        "muscleGroup": "Chest",
+        "exerciseSetup": "Flat",
+        "progressiveOverload": "6-8",
+        "sets": [
+         {
+          "id": "set-2027-01-15-bench-press_chest-0-1800000000000",
+          "reps": 8,
+          "weight": 82.5
+         },
+         {
+          "id": "set-2027-01-15-bench-press_chest-1-1800000000000",
+          "reps": 6,
+          "weight": 82.5
+         }
+        ],
+        "notes": "",
+        "warmupConfig": {
+         "template": "HEAVY_BARBELL"
+        },
+        "setStructure": "superset",
+        "performed": true
+       },
+       {
+        "id": "dips_triceps-2027-01-15-1-1800000000000",
+        "exerciseId": "dips_triceps",
+        "name": "Dips",
+        "muscleGroup": "Triceps",
+        "exerciseSetup": "",
+        "progressiveOverload": "",
+        "sets": [
+         {
+          "id": "set-2027-01-15-dips_triceps-0-1800000000000",
+          "reps": 12,
+          "weight": 0
+         }
+        ],
+        "notes": "",
+        "warmupConfig": {
+         "template": "BODYWEIGHT",
+         "isWeightedBodyweight": false
+        },
+        "performed": true
+       }
+      ],
+      "exerciseIds": [
+       "bench-press_chest",
+       "dips_triceps"
+      ]
+     }
+    },
+    {
+     "kind": "set",
+     "path": "users/fake-owner/performanceEntries/row_back",
+     "data": {
+      "lastPerformedSets": [
+       {
+        "reps": 10,
+        "weight": 50
+       }
+      ],
+      "lastPerformedDate": 1799535600000,
+      "personalRecord": {
+       "reps": 10,
+       "weight": 50,
+       "date": 1799535600000,
+       "logId": "2027-01-10"
+      }
+     },
+     "options": {
+      "merge": true
+     }
+    }
+   ],
+   [
+    {
+     "kind": "update",
+     "path": "users/fake-owner/workoutLogs/2027-01-15",
+     "data": {
+      "exercises": [
+       {
+        "id": "bench-press_chest-2027-01-15-0-1800000000000",
+        "exerciseId": "bench-press_chest",
+        "name": "Bench Press",
+        "muscleGroup": "Chest",
+        "exerciseSetup": "Flat",
+        "progressiveOverload": "6-8",
+        "sets": [
+         {
+          "id": "set-2027-01-15-bench-press_chest-0-1800000000000",
+          "reps": 8,
+          "weight": 82.5
+         },
+         {
+          "id": "set-2027-01-15-bench-press_chest-1-1800000000000",
+          "reps": 6,
+          "weight": 82.5
+         }
+        ],
+        "notes": "",
+        "warmupConfig": {
+         "template": "HEAVY_BARBELL"
+        },
+        "setStructure": "superset",
+        "performed": true
+       },
+       {
+        "id": "dips_triceps-2027-01-15-1-1800000000000",
+        "exerciseId": "dips_triceps",
+        "name": "Dips",
+        "muscleGroup": "Triceps",
+        "exerciseSetup": "",
+        "progressiveOverload": "",
+        "sets": [
+         {
+          "id": "set-2027-01-15-dips_triceps-0-1800000000000",
+          "reps": 12,
+          "weight": 0
+         }
+        ],
+        "notes": "",
+        "warmupConfig": {
+         "template": "BODYWEIGHT",
+         "isWeightedBodyweight": false
+        },
+        "performed": true
+       },
+       {
+        "id": "fly_chest-2027-01-15-2-1800000000000",
+        "exerciseId": "fly_chest",
+        "name": "Fly",
+        "muscleGroup": "Chest",
+        "exerciseSetup": "",
+        "progressiveOverload": "",
+        "sets": [],
+        "notes": "",
+        "warmupConfig": {
+         "template": "ISOLATION",
+         "isWeightedBodyweight": false
+        },
+        "performed": false
+       }
+      ],
+      "exerciseIds": [
+       "bench-press_chest",
+       "dips_triceps",
+       "fly_chest"
+      ]
+     }
+    }
+   ],
+   [
+    {
+     "kind": "update",
+     "path": "users/fake-owner/workoutLogs/2027-01-15",
+     "data": {
+      "exercises": [
+       {
+        "id": "bench-press_chest-2027-01-15-0-1800000000000",
+        "exerciseId": "bench-press_chest",
+        "name": "Bench Press",
+        "muscleGroup": "Chest",
+        "exerciseSetup": "Flat",
+        "progressiveOverload": "6-8",
+        "sets": [
+         {
+          "id": "set-2027-01-15-bench-press_chest-0-1800000000000",
+          "reps": 8,
+          "weight": 82.5
+         },
+         {
+          "id": "set-2027-01-15-bench-press_chest-1-1800000000000",
+          "reps": 6,
+          "weight": 82.5
+         }
+        ],
+        "notes": "",
+        "warmupConfig": {
+         "template": "HEAVY_BARBELL"
+        },
+        "setStructure": "superset",
+        "performed": true
+       },
+       {
+        "id": "dips_triceps-2027-01-15-1-1800000000000",
+        "exerciseId": "dips_triceps",
+        "name": "Dips",
+        "muscleGroup": "Triceps",
+        "exerciseSetup": "",
+        "progressiveOverload": "",
+        "sets": [
+         {
+          "id": "set-2027-01-15-dips_triceps-0-1800000000000",
+          "reps": 12,
+          "weight": 0
+         }
+        ],
+        "notes": "",
+        "warmupConfig": {
+         "template": "BODYWEIGHT",
+         "isWeightedBodyweight": false
+        },
+        "performed": true
+       },
+       {
+        "id": "curl_biceps-2027-01-15-2-1800000000000",
+        "exerciseId": "curl_biceps",
+        "name": "Curl",
+        "muscleGroup": "Biceps",
+        "exerciseSetup": "",
+        "progressiveOverload": "",
+        "sets": [],
+        "notes": "",
+        "warmupConfig": {
+         "template": "ISOLATION",
+         "isWeightedBodyweight": false
+        },
+        "performed": false
+       }
+      ],
+      "exerciseIds": [
+       "bench-press_chest",
+       "dips_triceps",
+       "curl_biceps"
+      ]
+     }
+    }
+   ],
+   [
+    {
+     "kind": "update",
+     "path": "users/fake-owner/workoutLogs/2027-01-15",
+     "data": {
+      "exercises": [
+       {
+        "id": "curl_biceps-2027-01-15-2-1800000000000",
+        "exerciseId": "curl_biceps",
+        "name": "Curl",
+        "muscleGroup": "Biceps",
+        "exerciseSetup": "",
+        "progressiveOverload": "",
+        "sets": [],
+        "notes": "",
+        "warmupConfig": {
+         "template": "ISOLATION",
+         "isWeightedBodyweight": false
+        },
+        "performed": false
+       },
+       {
+        "id": "bench-press_chest-2027-01-15-0-1800000000000",
+        "exerciseId": "bench-press_chest",
+        "name": "Bench Press",
+        "muscleGroup": "Chest",
+        "exerciseSetup": "Flat",
+        "progressiveOverload": "6-8",
+        "sets": [
+         {
+          "id": "set-2027-01-15-bench-press_chest-0-1800000000000",
+          "reps": 8,
+          "weight": 82.5
+         },
+         {
+          "id": "set-2027-01-15-bench-press_chest-1-1800000000000",
+          "reps": 6,
+          "weight": 82.5
+         }
+        ],
+        "notes": "",
+        "warmupConfig": {
+         "template": "HEAVY_BARBELL"
+        },
+        "setStructure": "superset",
+        "performed": true
+       },
+       {
+        "id": "dips_triceps-2027-01-15-1-1800000000000",
+        "exerciseId": "dips_triceps",
+        "name": "Dips",
+        "muscleGroup": "Triceps",
+        "exerciseSetup": "",
+        "progressiveOverload": "",
+        "sets": [
+         {
+          "id": "set-2027-01-15-dips_triceps-0-1800000000000",
+          "reps": 12,
+          "weight": 0
+         }
+        ],
+        "notes": "",
+        "warmupConfig": {
+         "template": "BODYWEIGHT",
+         "isWeightedBodyweight": false
+        },
+        "performed": true
+       }
+      ],
+      "exerciseIds": [
+       "curl_biceps",
+       "bench-press_chest",
+       "dips_triceps"
+      ]
+     }
+    }
+   ],
+   [
+    {
+     "kind": "update",
+     "path": "users/fake-owner/workoutLogs/2027-01-15",
+     "data": {
+      "coachNotes": "Solid.",
+      "sessionOpen": false,
+      "duration": 45
+     }
+    }
+   ],
+   [
+    {
+     "kind": "update",
+     "path": "users/fake-owner/exercises/bench-press_chest",
+     "data": {
+      "coachTarget": {
+       "sets": [
+        {
+         "weight": 82.5,
+         "reps": 6
+        },
+        {
+         "weight": 82.5,
+         "reps": 6
+        }
+       ],
+       "reason": "Next step",
+       "basedOnDate": "2027-01-15",
+       "setAtMs": 1800002700000
+      },
+      "updatedAt": {
+       "sentinel": "serverTimestamp"
+      }
+     }
+    }
+   ],
+   [
+    {
+     "kind": "update",
+     "path": "users/fake-owner/workoutLogs/2027-01-15",
+     "data": {
+      "isDeload": true,
+      "deloadApplied": true
+     }
+    },
+    {
+     "kind": "set",
+     "path": "users/fake-owner/performanceEntries/bench-press_chest",
+     "data": {
+      "lastPerformedSets": [
+       {
+        "reps": 8,
+        "weight": 80
+       },
+       {
+        "reps": 7,
+        "weight": 80
+       }
+      ],
+      "lastPerformedDate": 1799362800000,
+      "personalRecord": {
+       "reps": 8,
+       "weight": 80,
+       "date": 1799362800000,
+       "logId": "2027-01-08"
+      }
+     },
+     "options": {
+      "merge": true
+     }
+    },
+    {
+     "kind": "set",
+     "path": "users/fake-owner/performanceEntries/dips_triceps",
+     "data": {
+      "lastPerformedSets": [],
+      "lastPerformedDate": 1799362800000
+     },
+     "options": {
+      "merge": true
+     }
+    }
+   ],
+   [
+    {
+     "kind": "update",
+     "path": "users/fake-owner/workoutLogs/2027-01-15",
+     "data": {
+      "isDeload": false,
+      "deloadApplied": false
+     }
+    },
+    {
+     "kind": "set",
+     "path": "users/fake-owner/performanceEntries/bench-press_chest",
+     "data": {
+      "lastPerformedSets": [
+       {
+        "reps": 8,
+        "weight": 82.5
+       },
+       {
+        "reps": 6,
+        "weight": 82.5
+       }
+      ],
+      "lastPerformedDate": 1799967600000,
+      "personalRecord": {
+       "reps": 8,
+       "weight": 82.5,
+       "date": 1799967600000,
+       "logId": "2027-01-15"
+      }
+     },
+     "options": {
+      "merge": true
+     }
+    },
+    {
+     "kind": "set",
+     "path": "users/fake-owner/performanceEntries/dips_triceps",
+     "data": {
+      "lastPerformedSets": [],
+      "lastPerformedDate": 1799967600000
+     },
+     "options": {
+      "merge": true
+     }
+    }
+   ]
+  ],
+  "docs": {
+   "exercises/bench-press_chest": {
+    "name": "Bench Press",
+    "muscleGroup": "Chest",
+    "targetNotes": "Mid chest",
+    "exerciseSetup": "Flat",
+    "progressiveOverload": "6-8",
+    "instructions": "long text",
+    "dataAiHint": "bench press",
+    "warmup": {
+     "template": "HEAVY_BARBELL"
+    },
+    "coachTarget": {
+     "sets": [
+      {
+       "weight": 82.5,
+       "reps": 6
+      },
+      {
+       "weight": 82.5,
+       "reps": 6
+      }
+     ],
+     "reason": "Next step",
+     "basedOnDate": "2027-01-15",
+     "setAtMs": 1800002700000
+    },
+    "updatedAt": {
+     "sentinel": "serverTimestamp"
+    }
+   },
+   "exercises/curl_biceps": {
+    "name": "Curl",
+    "muscleGroup": "Biceps"
+   },
+   "exercises/dips_triceps": {
+    "name": "Dips",
+    "muscleGroup": "Triceps"
+   },
+   "exercises/fly_chest": {
+    "name": "Fly",
+    "muscleGroup": "Chest"
+   },
+   "exercises/incline-chest-wdumbbells_chest": {
+    "name": "Incline chest w/dumbbells",
+    "muscleGroup": "Chest"
+   },
+   "exercises/row_back": {
+    "name": "Row",
+    "muscleGroup": "Back",
+    "targetNotes": "Lats"
+   },
+   "performanceEntries/bench-press_chest": {
+    "lastPerformedDate": 1799967600000,
+    "lastPerformedSets": [
+     {
+      "reps": 8,
+      "weight": 82.5
+     },
+     {
+      "reps": 6,
+      "weight": 82.5
+     }
+    ],
+    "personalRecord": {
+     "reps": 8,
+     "weight": 82.5,
+     "date": 1799967600000,
+     "logId": "2027-01-15"
+    }
+   },
+   "performanceEntries/dips_triceps": {
+    "lastPerformedSets": [],
+    "lastPerformedDate": 1799967600000
+   },
+   "performanceEntries/row_back": {
+    "lastPerformedSets": [
+     {
+      "reps": 10,
+      "weight": 50
+     }
+    ],
+    "lastPerformedDate": 1799535600000,
+    "personalRecord": {
+     "reps": 10,
+     "weight": 50,
+     "date": 1799535600000,
+     "logId": "2027-01-10"
+    }
+   },
+   "routines/push-day": {
+    "name": "Push Day",
+    "description": "Chest and triceps",
+    "order": 2,
+    "createdAt": {
+     "stored": "createdAt"
+    },
+    "updatedAt": {
+     "stored": "updatedAt"
+    },
+    "legacyField": "keep me",
+    "exercises": [
+     {
+      "id": "bench-press_chest",
+      "name": "Bench Press",
+      "muscleGroup": "Chest",
+      "targetNotes": "Mid chest",
+      "exerciseSetup": "Flat",
+      "progressiveOverload": "6-8",
+      "dataAiHint": "bench press",
+      "setStructure": "superset"
+     },
+     {
+      "id": "dips_triceps",
+      "name": "Dips",
+      "muscleGroup": "Triceps",
+      "targetNotes": "",
+      "exerciseSetup": "",
+      "progressiveOverload": "",
+      "dataAiHint": "",
+      "setStructure": "normal"
+     }
+    ]
+   },
+   "schedule/2027-01-15": {
+    "date": "2027-01-15",
+    "items": [
+     {
+      "kind": "routine",
+      "routineId": "push-day",
+      "routineName": "Push Day"
+     }
+    ]
+   },
+   "workoutLogs/2027-01-08": {
+    "id": "2027-01-08",
+    "date": "2027-01-08",
+    "routineId": "push-day",
+    "routineName": "Push Day",
+    "notes": "",
+    "isDeload": false,
+    "exerciseIds": [
+     "bench-press_chest",
+     "dips_triceps"
+    ],
+    "exercises": [
+     {
+      "id": "old-row-1",
+      "exerciseId": "bench-press_chest",
+      "name": "Bench Press",
+      "muscleGroup": "Chest",
+      "performed": true,
+      "sets": [
+       {
+        "id": "o1",
+        "reps": 8,
+        "weight": 80
+       },
+       {
+        "id": "o2",
+        "reps": 7,
+        "weight": 80
+       }
+      ]
+     },
+     {
+      "id": "old-row-2",
+      "exerciseId": "dips_triceps",
+      "name": "Dips",
+      "muscleGroup": "Triceps",
+      "performed": true,
+      "sets": [
+       {
+        "id": "o3",
+        "reps": 10,
+        "weight": 0
+       }
+      ]
+     }
+    ]
+   },
+   "workoutLogs/2027-01-10": {
+    "id": "2027-01-10",
+    "date": "2027-01-10",
+    "notes": "",
+    "isDeload": false,
+    "exerciseIds": [
+     "row_back"
+    ],
+    "exercises": [
+     {
+      "id": "old-row",
+      "exerciseId": "row_back",
+      "name": "Row",
+      "muscleGroup": "Back",
+      "performed": true,
+      "sets": [
+       {
+        "id": "r1",
+        "reps": 10,
+        "weight": 50
+       }
+      ]
+     }
+    ]
+   },
+   "workoutLogs/2027-01-15": {
+    "id": "2027-01-15",
+    "date": "2027-01-15",
+    "routineId": "push-day",
+    "routineName": "Push Day",
+    "exercises": [
+     {
+      "id": "curl_biceps-2027-01-15-2-1800000000000",
+      "exerciseId": "curl_biceps",
+      "name": "Curl",
+      "muscleGroup": "Biceps",
+      "exerciseSetup": "",
+      "progressiveOverload": "",
+      "sets": [],
+      "notes": "",
+      "warmupConfig": {
+       "template": "ISOLATION",
+       "isWeightedBodyweight": false
+      },
+      "performed": false
+     },
+     {
+      "id": "bench-press_chest-2027-01-15-0-1800000000000",
+      "exerciseId": "bench-press_chest",
+      "name": "Bench Press",
+      "muscleGroup": "Chest",
+      "exerciseSetup": "Flat",
+      "progressiveOverload": "6-8",
+      "sets": [
+       {
+        "id": "set-2027-01-15-bench-press_chest-0-1800000000000",
+        "reps": 8,
+        "weight": 82.5
+       },
+       {
+        "id": "set-2027-01-15-bench-press_chest-1-1800000000000",
+        "reps": 6,
+        "weight": 82.5
+       }
+      ],
+      "notes": "",
+      "warmupConfig": {
+       "template": "HEAVY_BARBELL"
+      },
+      "setStructure": "superset",
+      "performed": true
+     },
+     {
+      "id": "dips_triceps-2027-01-15-1-1800000000000",
+      "exerciseId": "dips_triceps",
+      "name": "Dips",
+      "muscleGroup": "Triceps",
+      "exerciseSetup": "",
+      "progressiveOverload": "",
+      "sets": [
+       {
+        "id": "set-2027-01-15-dips_triceps-0-1800000000000",
+        "reps": 12,
+        "weight": 0
+       }
+      ],
+      "notes": "",
+      "warmupConfig": {
+       "template": "BODYWEIGHT",
+       "isWeightedBodyweight": false
+      },
+      "performed": true
+     }
+    ],
+    "exerciseIds": [
+     "curl_biceps",
+     "bench-press_chest",
+     "dips_triceps"
+    ],
+    "notes": "",
+    "isDeload": false,
+    "deloadApplied": false,
+    "sessionOpen": false,
+    "startedAt": 1800000000000,
+    "coachNotes": "Solid.",
+    "duration": 45
+   }
+  }
+ }
+}

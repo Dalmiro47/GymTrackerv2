@@ -9,6 +9,7 @@
 import type { LoggedExercise, LoggedSet, WarmupConfig, WorkoutLog } from '@/types';
 import { snapToHalf } from '@/lib/rounding';
 import { stripUndefinedDeep } from '@/lib/sanitize';
+import { sessionDay } from '@/lib/sessionId';
 import { inferWarmupTemplate } from '@/lib/utils';
 
 const clamp = (n: number, min: number, max: number) => Math.min(max, Math.max(min, n));
@@ -23,14 +24,14 @@ export type WorkoutLogDoc = {
   clearFields: ClearableLogField[];
 };
 
-/** The stored shape of one day's log, from the log as the Training Log page holds it. */
-export function buildWorkoutLogDoc(date: string, workoutLogPayload: WorkoutLog): WorkoutLogDoc {
+/** The stored shape of one session's log, from the log as the Training Log page holds it. `logId` is its session id. */
+export function buildWorkoutLogDoc(logId: string, workoutLogPayload: WorkoutLog): WorkoutLogDoc {
   const exerciseIds = workoutLogPayload.exercises.map(ex => ex.exerciseId);
 
   const payloadForFirestore: WorkoutLog = {
     ...workoutLogPayload,
-    id: date,
-    date: date,
+    id: logId,
+    date: sessionDay(logId),
     exerciseIds: exerciseIds,
     exercises: workoutLogPayload.exercises.map(ex => {
       // Destructure to remove UI-only fields before saving
@@ -201,12 +202,14 @@ export function prefillSetsFrom(logs: StoredLog[], exerciseId: string): SetValue
  * The newest session where the exercise was lifted: not a deload, and not saved as
  * a plan (`performed === false`). `logs` is newest first.
  */
-export function lastPerformedSession(logs: StoredLog[], exerciseId: string): { date: string; sets: SetValues[] } | null {
+export function lastPerformedSession(logs: StoredLog[], exerciseId: string): { id?: string; date: string; sets: SetValues[] } | null {
   for (const log of logs) {
     if (log.isDeload === true) continue;
     const exercise = exerciseIn(log, exerciseId);
     if (!exercise || exercise.performed === false) continue;
-    return { date: typeof log.date === 'string' ? log.date : '', sets: setsOf(exercise) };
+    const date = typeof log.date === 'string' ? log.date : '';
+    // Only a later session of a day has an id that its date does not give.
+    return { ...(typeof log.id === 'string' && log.id !== date ? { id: log.id } : {}), date, sets: setsOf(exercise) };
   }
   return null;
 }
@@ -219,7 +222,7 @@ export function lastPerformedSession(logs: StoredLog[], exerciseId: string): { d
 export function lastSessionOrDeload(
   logs: StoredLog[],
   exerciseId: string,
-): { date: string; sets: SetValues[]; isDeload?: true } | null {
+): { id?: string; date: string; sets: SetValues[]; isDeload?: true } | null {
   const last = lastPerformedSession(logs, exerciseId);
   if (last) return last;
   const deload = lastPerformedSession(logs.map(log => ({ ...log, isDeload: false })), exerciseId);

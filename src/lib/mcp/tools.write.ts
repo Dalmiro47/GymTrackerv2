@@ -17,11 +17,12 @@ import { buildExerciseDocId, toSlug } from '@/lib/ids';
 import { buildRoutineCreateFields, buildRoutineUpdateFields, type RoutineExerciseEntry } from '@/lib/routineDoc';
 import { addRoutineExerciseAt, removeRoutineExerciseAt, replaceRoutineExerciseAt } from '@/lib/routineEditing';
 import { planRoutineVersions } from '@/lib/routineHistoryPlan';
-import { bestPRFromLogs, needsEntryRevert, needsPRRescan, planEntryReplan, planEntryRevert, planPerformanceEntry } from '@/lib/performanceEntryPlan';
+import { bestPRFromLogs, liftedInLaterSession, needsEntryRevert, needsPRRescan, planEntryReplan, planEntryRevert, planPerformanceEntry } from '@/lib/performanceEntryPlan';
 import { exerciseSessions, readCoachTarget } from '@/lib/nextTarget';
 import { isBetterPR } from '@/lib/pr';
 import { parseRepRange } from '@/lib/repGoal';
 import { groupMarks, groupSizeOf, newIncompleteRuns, sameGroups } from '@/lib/setStructureGroups';
+import { MAX_SESSION_SEQ, compareSessionIds, nextSessionId, parseSessionId, sessionDay, sessionsBefore } from '@/lib/sessionId';
 import { slugify } from '@/lib/utils';
 import {
   buildWorkoutLogDoc,
@@ -173,6 +174,7 @@ export const writeToolSchemas = {
   // Strict: the day is always today in Europe/Berlin, so a date key is refused, not dropped.
   start_workout: z.strictObject({
     routineId: docId.optional().describe('Routine id from list_routines; omit to use the one routine scheduled today'),
+    repeat: z.boolean().optional().describe('true starts a routine that already has a session today; only after the user said they do it again'),
   }),
   log_set: z.strictObject({
     exerciseId: docId.describe('Id of an exercise of the open session, from get_current_workout'),
@@ -252,6 +254,7 @@ export const writeToolSchemas = {
       .string()
       .refine(isRealYmd, { message: 'must be a calendar day like 2026-11-16' })
       .describe('The day of the stored workout log, "YYYY-MM-DD", today (Europe/Berlin) or before'),
+    sessionId: docId.optional().describe('Which session of that day; needed only when the day has more than one'),
     isDeload: z.boolean().describe('true marks the log as a deload, false takes the mark off'),
   }),
   // Strict: a key this tool does not edit (name, muscleGroup...) is refused, not dropped.
@@ -335,6 +338,8 @@ export type WriteErrorCode =
   | 'duplicate_routine'
   | 'session_open'
   | 'log_exists'
+  | 'routine_done_today'
+  | 'ambiguous_session'
   | 'no_scheduled_routine'
   | 'ambiguous_schedule'
   | 'no_session'
@@ -397,14 +402,19 @@ const REREAD_SESSION = 'Call get_current_workout before any retry.';
 
 /**
  * Runs the one batch of a tool. A batch is atomic: a failed commit writes nothing.
- * `reread` tells the caller what to read before a retry.
+ * `reread` tells the caller what to read before a retry, `taken` what to do when a new document's id is taken.
  */
-async function commit(name: string, write: () => Promise<void>, reread = REREAD_ROUTINE): Promise<void> {
+async function commit(
+  name: string,
+  write: () => Promise<void>,
+  reread = REREAD_ROUTINE,
+  taken = 'Read the data again, then retry.',
+): Promise<void> {
   try {
     await write();
   } catch (error) {
     if (isAlreadyExists(error)) {
-      refuse('conflict', `A document with the same id was created at the same time. ${NOTHING_WRITTEN} Read the data again, then retry.`);
+      refuse('conflict', `A document with the same id was created at the same time. ${NOTHING_WRITTEN} ${taken}`);
     }
     if (isNotFound(error)) {
       refuse('conflict', `The document to change was removed at the same time. ${NOTHING_WRITTEN} Read the data again.`);
@@ -460,10 +470,19 @@ const routineOut = (id: string, name: string, description: string | undefined, e
 
 type StoredLogExercise = Record<string, unknown> & { exerciseId: string };
 type StoredSet = { id?: unknown; reps?: unknown; weight?: unknown };
-/** The open log of today or yesterday. `date` is its id: the day the session started. */
-type OpenSession = { date: string; data: Record<string, unknown>; exercises: StoredLogExercise[] };
+/**
+ * The open session: its id (that of its log) and its day, the one it started on. `recent`
+ * holds every session of yesterday and today, so also each later one of its day.
+ */
+type OpenSession = { id: string; date: string; data: Record<string, unknown>; exercises: StoredLogExercise[]; recent: RawDoc[] };
 
 const isOpenLog = (doc: RawDoc) => doc.data.sessionOpen === true;
+
+/** A stored session as a refusal names it: its id and its routine. */
+const sessionLabel = (doc: RawDoc) => {
+  const routine = str(doc.data.routineName) ?? str(doc.data.routineId);
+  return `"${doc.id}" (${routine ? `routine "${routine}"` : 'no routine'})`;
+};
 
 /** The first exercise that is still planned: what comes next in the session. */
 const nextPlanned = (exercises: Record<string, unknown>[]) => {
@@ -505,9 +524,11 @@ export type WriteToolDeps = {
   repo: McpRepoWithWriteReads;
   writes: McpWriteRepo;
   now?: () => Date;
+  /** The most sessions start_workout may create on a day; default MAX_SESSIONS_PER_DAY. */
+  maxSessionsPerDay?: number;
 };
 
-export function createWriteTools({ repo, writes, now = () => new Date() }: WriteToolDeps) {
+export function createWriteTools({ repo, writes, now = () => new Date(), maxSessionsPerDay }: WriteToolDeps) {
   /** A library exercise as the routine editor holds it. */
   async function loadExercise(id: string): Promise<Exercise> {
     const doc = await repo.getExercise(id);
@@ -608,30 +629,30 @@ export function createWriteTools({ repo, writes, now = () => new Date() }: Write
     };
   }
 
-  /** The logs of yesterday and today in Berlin: where an open session can be. */
+  /** The sessions of yesterday and today in Berlin, newest first: where an open session can be. */
   async function recentLogs(): Promise<{ today: string; rows: RawDoc[] }> {
     const today = berlinYmd(now());
-    const list = await repo.getLogsBetween(addDays(today, -1), today, 2);
-    return { today, rows: list.rows };
+    const list = await repo.getLogsBetween(addDays(today, -1), today, 2 * MAX_SESSION_SEQ);
+    return { today, rows: [...list.rows].sort((a, b) => compareSessionIds(b.id, a.id)) };
   }
 
   /**
-   * The open session: the log of today, else of yesterday (a session that runs past
-   * midnight keeps the day it started on). An open log older than that is not a session.
+   * The open session: the newest open one of today, else of yesterday (a session that runs
+   * past midnight keeps the day it started on). An open log older than that is not a session.
    */
   async function loadOpenSession(): Promise<OpenSession> {
     const { rows } = await recentLogs();
-    const doc = rows.filter(isOpenLog).sort((a, b) => b.id.localeCompare(a.id))[0];
+    const doc = rows.find(isOpenLog);
     if (!doc) return refuse('no_session', `No workout session is open. ${NOTHING_WRITTEN} Call start_workout first.`);
     const raw: unknown[] = Array.isArray(doc.data.exercises) ? doc.data.exercises : [];
     // The whole list is rewritten, so an entry this code cannot read must stop the tool.
     const readable = raw.every(
       (ex): ex is StoredLogExercise => typeof ex === 'object' && ex !== null && !!str((ex as { exerciseId?: unknown }).exerciseId),
     );
-    if (!isRealYmd(doc.id) || !readable || raw.length === 0) {
+    if (!parseSessionId(doc.id) || !readable || raw.length === 0) {
       return refuse('conflict', `The open workout log has an entry this tool cannot read. ${NOTHING_WRITTEN} Edit it in the app.`);
     }
-    return { date: doc.id, data: doc.data, exercises: raw };
+    return { id: doc.id, date: sessionDay(doc.id), data: doc.data, exercises: raw, recent: rows };
   }
 
   /** The one row of `exerciseId` in the open log. */
@@ -679,11 +700,12 @@ export function createWriteTools({ repo, writes, now = () => new Date() }: Write
       : null;
   }
 
-  /** The logs before `day` in the prefill window, newest first. */
-  async function pastLogs(day: string): Promise<Record<string, unknown>[]> {
-    // Newest first; a log of the day or later is not a past session.
-    const history = await repo.getLogsSince(addDays(day, -PREFILL_WINDOW_DAYS), PREFILL_WINDOW_DAYS + 1);
-    return history.rows.filter(doc => doc.id < day).map(doc => doc.data);
+  /** The sessions before `logId` in the prefill window, newest first; earlier ones of its day included. */
+  async function pastLogs(logId: string): Promise<Record<string, unknown>[]> {
+    // Two days beside the window: its first day, and today when the session started yesterday.
+    const max = (PREFILL_WINDOW_DAYS + 2) * MAX_SESSION_SEQ;
+    const history = await repo.getLogsSince(addDays(sessionDay(logId), -PREFILL_WINDOW_DAYS), max);
+    return sessionsBefore(history.rows.map(doc => ({ ...doc.data, id: doc.id })), logId);
   }
 
   /**
@@ -715,7 +737,7 @@ export function createWriteTools({ repo, writes, now = () => new Date() }: Write
     if (!library) {
       return refuse('conflict', `The stored exercise "${exerciseId}" has no name or muscle group. ${NOTHING_WRITTEN} Fix it in the app.`);
     }
-    const lastSets = await prefillFor(exerciseId, await pastLogs(session.date));
+    const lastSets = await prefillFor(exerciseId, await pastLogs(session.id));
     const row = plannedLogExercise({
       date: session.date,
       index,
@@ -745,9 +767,9 @@ export function createWriteTools({ repo, writes, now = () => new Date() }: Write
   ): Promise<{ entries: PerformanceEntryWrite[]; personalRecord: PersonalRecord | null }> {
     const existingPR = existing?.personalRecord ?? null;
     if (session.data.isDeload === true) return { entries: [], personalRecord: existingPR };
-    const { date } = session;
+    const { id, date } = session;
     let prFromOtherLogs: PersonalRecord | null = null;
-    if (needsPRRescan(existing, sets, date)) {
+    if (needsPRRescan(existing, sets, id)) {
       // The set behind the PR was lowered: another log may now hold the best set.
       const logs = await repo.listLogsWithExercise(exerciseId);
       if (logs.truncated) {
@@ -756,15 +778,16 @@ export function createWriteTools({ repo, writes, now = () => new Date() }: Write
           `There are too many logs of "${exerciseId}" to check its personal record again. ${NOTHING_WRITTEN} Correct this set in the app.`,
         );
       }
-      prFromOtherLogs = bestPRFromLogs(logs.rows, exerciseId, date, { skipDeload: true }, berlinMidnightMs);
+      prFromOtherLogs = bestPRFromLogs(logs.rows, exerciseId, id, { skipDeload: true }, berlinMidnightMs);
     }
     const plan = planPerformanceEntry({
       existing,
       sets,
-      logDate: date,
+      logDate: id,
       // The app stamps the local midnight of the log's day; on the server that is Berlin's.
       achievedAtMs: berlinMidnightMs(date),
       prFromOtherLogs,
+      laterSessionLifted: liftedInLaterSession(session.recent, exerciseId, id),
     });
     return {
       entries: [{ exerciseId, fields: plan.fields, clearPR: plan.clearPR }],
@@ -784,8 +807,8 @@ export function createWriteTools({ repo, writes, now = () => new Date() }: Write
     existing: Partial<ExercisePerformanceEntry> | null,
   ): Promise<{ entries: PerformanceEntryWrite[]; personalRecord: PersonalRecord | null; after: Record<string, unknown> | null }> {
     const existingPR = existing?.personalRecord ?? null;
-    const { date } = session;
-    if (session.data.isDeload === true || !needsEntryRevert(existing, date, berlinMidnightMs(date))) {
+    const { id, date } = session;
+    if (session.data.isDeload === true || !needsEntryRevert(existing, id, berlinMidnightMs(date))) {
       return { entries: [], personalRecord: existingPR, after: existing };
     }
     const logs = await repo.listLogsWithExercise(exerciseId);
@@ -795,7 +818,7 @@ export function createWriteTools({ repo, writes, now = () => new Date() }: Write
         `There are too many logs of "${exerciseId}" to restore its performance entry. ${NOTHING_WRITTEN} Edit this session in the app.`,
       );
     }
-    const plan = planEntryRevert({ existing, logs: logs.rows, exerciseId, logDate: date, logDateToMs: berlinMidnightMs });
+    const plan = planEntryRevert({ existing, logs: logs.rows, exerciseId, logDate: id, logDateToMs: berlinMidnightMs });
     const personalRecord = plan.clearPR ? null : (plan.fields.personalRecord ?? existingPR);
     return {
       entries: [{ exerciseId, fields: plan.fields, clearPR: plan.clearPR }],
@@ -807,27 +830,29 @@ export function createWriteTools({ repo, writes, now = () => new Date() }: Write
   /** The one batch of a session edit: the exercises of the open log, plus the performance entry merges. */
   async function saveSession(tool: string, session: OpenSession, exercises: StoredLogExercise[], entries: PerformanceEntryWrite[]) {
     const exerciseIds = exercises.map(ex => ex.exerciseId);
-    await commit(tool, () => writes.setWorkoutLogExercises(session.date, { exercises, exerciseIds }, entries), REREAD_SESSION);
+    await commit(tool, () => writes.setWorkoutLogExercises(session.id, { exercises, exerciseIds }, entries), REREAD_SESSION);
   }
 
   return {
-    start_workout: ({ routineId: wanted }: Args<'start_workout'>) =>
+    start_workout: ({ routineId: wanted, repeat }: Args<'start_workout'>) =>
       run('start_workout', async () => {
         const { today, rows } = await recentLogs();
         const open = rows.find(isOpenLog);
         if (open) {
           refuse(
             'session_open',
-            `A workout session is already open: the log of ${open.id}. ${NOTHING_WRITTEN} ` +
+            `A workout session is already open: ${sessionLabel(open)}. ${NOTHING_WRITTEN} ` +
               `Continue it with log_set, or close it with finish_workout.`,
           );
         }
-        if (rows.some(doc => doc.id === today)) {
+        const todays = rows.filter(doc => parseSessionId(doc.id)?.day === today);
+        const sessionId =
+          nextSessionId(today, todays.map(doc => doc.id), maxSessionsPerDay) ??
           refuse(
             'log_exists',
-            `A workout log for ${today} already exists. ${NOTHING_WRITTEN} This tool never changes an existing log; use the app for that day.`,
+            `${today} already has ${todays.length} workout log(s) and takes no further one. ${NOTHING_WRITTEN} ` +
+              `This tool never changes an existing log; use the app for that day.`,
           );
-        }
 
         let routineId = wanted;
         if (!routineId) {
@@ -849,6 +874,14 @@ export function createWriteTools({ repo, writes, now = () => new Date() }: Write
         }
 
         const routine = await loadRoutine(routineId);
+        const done = todays.find(doc => doc.data.routineId === routine.id);
+        if (done && repeat !== true) {
+          refuse(
+            'routine_done_today',
+            `Routine "${routine.name}" ("${routine.id}") already has a session today: "${done.id}". ${NOTHING_WRITTEN} ` +
+              `To do it again, ask the user and then call again with repeat true.`,
+          );
+        }
         if (routine.exercises.length === 0) {
           refuse('conflict', `Routine "${routine.id}" has no exercise. ${NOTHING_WRITTEN}`);
         }
@@ -861,7 +894,7 @@ export function createWriteTools({ repo, writes, now = () => new Date() }: Write
           );
         }
 
-        const past = await pastLogs(today);
+        const past = await pastLogs(sessionId);
         const nowMs = now().getTime();
 
         // Same rules as the app when a routine is selected: every exercise is planned,
@@ -875,7 +908,7 @@ export function createWriteTools({ repo, writes, now = () => new Date() }: Write
         );
 
         const payload: WorkoutLog = {
-          id: today,
+          id: sessionId,
           date: today,
           routineId: routine.id,
           routineName: routine.name,
@@ -886,12 +919,12 @@ export function createWriteTools({ repo, writes, now = () => new Date() }: Write
           deloadApplied: false,
         };
         // The stored shape comes from the builder the app's save uses.
-        const { doc } = buildWorkoutLogDoc(today, payload);
+        const { doc } = buildWorkoutLogDoc(sessionId, payload);
         const exercises = doc.exercises as Record<string, unknown>[];
         await commit(
           'start_workout',
           () =>
-            writes.createWorkoutLog(today, {
+            writes.createWorkoutLog(sessionId, {
               routineId: routine.id,
               routineName: routine.name,
               exercises,
@@ -900,10 +933,12 @@ export function createWriteTools({ repo, writes, now = () => new Date() }: Write
               startedAt: nowMs,
             }),
           REREAD_SESSION,
+          'Call get_current_workout: another call may have started the session.',
         );
         return {
           ok: true,
           date: today,
+          sessionId,
           routineId: routine.id,
           routineName: routine.name,
           exercises: exercises.map(ex => ({
@@ -959,6 +994,7 @@ export function createWriteTools({ repo, writes, now = () => new Date() }: Write
               ok: true,
               changed: false,
               date,
+              sessionId: session.id,
               exercise: { exerciseId, name, sets: setsOut(done) },
               personalRecord: prOut(existingPR),
               newPersonalRecord: false,
@@ -984,11 +1020,12 @@ export function createWriteTools({ repo, writes, now = () => new Date() }: Write
         // exercise, and never from a deload log.
         const { entries, personalRecord } = await entryForSets(session, exerciseId, existing, nextSets as LoggedSet[]);
 
-        await commit('log_set', () => writes.setWorkoutLogExercises(date, { exercises, exerciseIds }, entries), REREAD_SESSION);
+        await commit('log_set', () => writes.setWorkoutLogExercises(session.id, { exercises, exerciseIds }, entries), REREAD_SESSION);
         return {
           ok: true,
           changed: true,
           date,
+          sessionId: session.id,
           exercise: { exerciseId, name, sets: setsOut(nextSets) },
           personalRecord: prOut(personalRecord),
           newPersonalRecord: isBetterPR(personalRecord, existingPR),
@@ -1025,9 +1062,9 @@ export function createWriteTools({ repo, writes, now = () => new Date() }: Write
         }
         const minutes = duration;
 
-        await commit('finish_workout', () => writes.finishWorkoutLog(session.date, notes, minutes), REREAD_SESSION);
+        await commit('finish_workout', () => writes.finishWorkoutLog(session.id, notes, minutes), REREAD_SESSION);
         const performed = session.exercises.filter(ex => ex.performed !== false).length;
-        return { ok: true, date: session.date, performed, planned: session.exercises.length - performed, duration: minutes, coachNotes: notes };
+        return { ok: true, date: session.date, sessionId: session.id, performed, planned: session.exercises.length - performed, duration: minutes, coachNotes: notes };
       }),
 
     add_workout_exercise: ({ exerciseId, index }: Args<'add_workout_exercise'>) =>
@@ -1059,6 +1096,7 @@ export function createWriteTools({ repo, writes, now = () => new Date() }: Write
           ok: true,
           changed: true,
           date,
+          sessionId: session.id,
           added: { exerciseId, name: str(row.name) ?? '', index: position },
           exercises: sessionExercisesOut(next),
           next: nextPlanned(next),
@@ -1102,6 +1140,7 @@ export function createWriteTools({ repo, writes, now = () => new Date() }: Write
           ok: true,
           changed: true,
           date,
+          sessionId: session.id,
           removed: { exerciseId, name: str(row.name) ?? '', setsRemoved: logged.length },
           ungrouped,
           ...(revert ? { personalRecord: prOut(revert.personalRecord) } : {}),
@@ -1121,6 +1160,7 @@ export function createWriteTools({ repo, writes, now = () => new Date() }: Write
             ok: true,
             changed: false,
             date,
+            sessionId: session.id,
             replaced: { exerciseId, newExerciseId, index: newAt },
             exercises: sessionExercisesOut(exercises),
             next: nextPlanned(exercises),
@@ -1151,6 +1191,7 @@ export function createWriteTools({ repo, writes, now = () => new Date() }: Write
           ok: true,
           changed: true,
           date,
+          sessionId: session.id,
           replaced: { exerciseId, newExerciseId, index },
           ...(revert ? { personalRecord: prOut(revert.personalRecord) } : {}),
           exercises: sessionExercisesOut(next),
@@ -1183,13 +1224,13 @@ export function createWriteTools({ repo, writes, now = () => new Date() }: Write
           );
         }
         if (exerciseIds.every((id, i) => id === storedIds[i])) {
-          return { ok: true, changed: false, date, exercises: sessionExercisesOut(exercises), next: nextPlanned(exercises) };
+          return { ok: true, changed: false, date, sessionId: session.id, exercises: sessionExercisesOut(exercises), next: nextPlanned(exercises) };
         }
         const byId = new Map(exercises.map(ex => [ex.exerciseId, ex]));
         const next = exerciseIds.map(id => byId.get(id)!);
         checkLogGroups(exercises, next, 'Keep the exercises of each group next to each other, in the same groups.');
         await saveSession('reorder_workout_exercises', session, next, []);
-        return { ok: true, changed: true, date, exercises: sessionExercisesOut(next), next: nextPlanned(next) };
+        return { ok: true, changed: true, date, sessionId: session.id, exercises: sessionExercisesOut(next), next: nextPlanned(next) };
       }),
 
     remove_last_set: ({ exerciseId, setNumber }: Args<'remove_last_set'>) =>
@@ -1222,7 +1263,7 @@ export function createWriteTools({ repo, writes, now = () => new Date() }: Write
           // Back to planned: the copied sets of the last session again, and the entry as the other logs hold it.
           const revert = await revertEntry(session, exerciseId, existing);
           change = revert;
-          const lastSets = await prefillFor(exerciseId, await pastLogs(date), revert.after);
+          const lastSets = await prefillFor(exerciseId, await pastLogs(session.id), revert.after);
           const prefill = plannedLogExercise({
             date,
             index: 0,
@@ -1240,6 +1281,7 @@ export function createWriteTools({ repo, writes, now = () => new Date() }: Write
           ok: true,
           changed: true,
           date,
+          sessionId: session.id,
           removedSet: { setNumber, weight: removed.weight, reps: removed.reps },
           exercise: { exerciseId, name: str(row.name) ?? '', status: remaining.length > 0 ? 'performed' : 'planned', sets: numberedSets(remaining) },
           personalRecord: prOut(change.personalRecord),
@@ -1254,7 +1296,7 @@ export function createWriteTools({ repo, writes, now = () => new Date() }: Write
         const { row } = sessionRow(session, exerciseId);
         const name = str(row.name) ?? '';
         // The session get_current_workout shows: the last one lifted outside a deload, else the newest deload.
-        const last = lastSessionOrDeload(await pastLogs(date), exerciseId);
+        const last = lastSessionOrDeload(await pastLogs(session.id), exerciseId);
         // Only sets log_set would take: reps 1 to 99 and a weight of 0 to 999, at most 20 per exercise.
         const copied = (last?.sets ?? [])
           .filter(
@@ -1280,6 +1322,7 @@ export function createWriteTools({ repo, writes, now = () => new Date() }: Write
             ok: true,
             changed: false,
             date,
+            sessionId: session.id,
             from: last!.date,
             exercise: { exerciseId, name, sets: numberedSets(logged) },
             personalRecord: prOut(existingPR),
@@ -1303,6 +1346,7 @@ export function createWriteTools({ repo, writes, now = () => new Date() }: Write
           ok: true,
           changed: true,
           date,
+          sessionId: session.id,
           from: last.date,
           exercise: { exerciseId, name, sets: numberedSets(sets) },
           personalRecord: prOut(personalRecord),
@@ -1669,11 +1713,16 @@ export function createWriteTools({ repo, writes, now = () => new Date() }: Write
           if (logs.truncated) {
             refuse('conflict', `There are too many logs of this exercise to find its last session. ${NOTHING_WRITTEN}`);
           }
-          // The target ends when a performed log newer than this one exists.
+          // The target ends when a performed session newer than this one exists.
           const today = berlinYmd(now());
-          const sessions = exerciseSessions(logs.rows.map(row => ({ ...row.data, date: row.id })), exerciseId);
-          const basedOnDate = sessions.filter(s => s.date <= today).at(-1)?.date ?? null;
-          const common = { reason: reason ?? '', basedOnDate, setAtMs: now().getTime() };
+          const sessions = exerciseSessions(logs.rows.map(row => ({ ...row.data, id: row.id, date: sessionDay(row.id) })), exerciseId);
+          const base = sessions.filter(s => s.date <= today).at(-1);
+          const common = {
+            reason: reason ?? '',
+            basedOnDate: base?.date ?? null,
+            ...(base ? { basedOnLogId: base.id ?? base.date } : {}),
+            setAtMs: now().getTime(),
+          };
           target = sets ? { sets: sets.map(({ weight, reps }) => ({ weight, reps })), ...common } : { hold: true, ...common };
           const same = stored && JSON.stringify({ ...stored, setAtMs: 0 }) === JSON.stringify({ ...target, setAtMs: 0 });
           if (same) return { ok: true, changed: false, exerciseId, coachTarget: stored };
@@ -1722,15 +1771,29 @@ export function createWriteTools({ repo, writes, now = () => new Date() }: Write
         return { ok: true, date, scheduled: stored.length > 0 ? stored : null };
       }),
 
-    set_log_deload: ({ date, isDeload }: Args<'set_log_deload'>) =>
+    set_log_deload: ({ date, sessionId, isDeload }: Args<'set_log_deload'>) =>
       run('set_log_deload', async () => {
         const today = berlinYmd(now());
         if (!isRealYmd(date) || date > today) {
           refuse('out_of_window', `"${date}" is after today, ${today} (${WEEK_TIME_ZONE}). ${NOTHING_WRITTEN}`);
         }
-        const doc = (await repo.getLogsBetween(date, date, 1)).rows.find(row => row.id === date);
-        if (!doc) return refuse('not_found', `There is no workout log for ${date}. ${NOTHING_WRITTEN}`);
-        if ((doc.data.isDeload === true) === isDeload) return { ok: true, changed: false, date, isDeload, entries: [] };
+        const sessions = (await repo.getLogsBetween(date, date, MAX_SESSION_SEQ)).rows
+          .filter(row => parseSessionId(row.id)?.day === date)
+          .sort((a, b) => compareSessionIds(a.id, b.id));
+        if (sessionId === undefined && sessions.length > 1) {
+          refuse(
+            'ambiguous_session',
+            `${date} has ${sessions.length} sessions: ${sessions.map(sessionLabel).join(', ')}. ${NOTHING_WRITTEN} ` +
+              `Give the sessionId of the one to change.`,
+          );
+        }
+        const doc = sessionId === undefined ? sessions[0] : sessions.find(row => row.id === sessionId);
+        if (!doc) {
+          const missing = sessionId === undefined ? `for ${date}` : `"${sessionId}" on ${date}`;
+          return refuse('not_found', `There is no workout log ${missing}. ${NOTHING_WRITTEN}`);
+        }
+        const logId = doc.id;
+        if ((doc.data.isDeload === true) === isDeload) return { ok: true, changed: false, date, sessionId: logId, isDeload, entries: [] };
         if (!isDeload && typeof doc.data.deloadParams === 'object' && doc.data.deloadParams !== null) {
           refuse(
             'deload_reduced',
@@ -1748,14 +1811,18 @@ export function createWriteTools({ repo, writes, now = () => new Date() }: Write
         const performed = [...rows].filter(([, row]) => row.performed !== false);
         const stored = await Promise.all(performed.map(async ([exerciseId, row]) => ({ exerciseId, row, existing: await readEntry(exerciseId) })));
         // A mark changes only the entries this log stamped; an unmark plans every one again.
-        const affected = isDeload ? stored.filter(({ existing }) => needsEntryRevert(existing, date, berlinMidnightMs(date))) : stored;
+        const affected = isDeload ? stored.filter(({ existing }) => needsEntryRevert(existing, logId, berlinMidnightMs(date))) : stored;
 
         const logs = await repo.listLogsWithAnyExercise(affected.map(({ exerciseId }) => exerciseId));
         if (logs.truncated) {
           refuse('conflict', `There are too many logs to plan the performance entries of ${date} again. ${NOTHING_WRITTEN}`);
         }
-        const plans = affected.map(({ exerciseId, row, existing }) => {
-          const input = { existing, logs: logs.rows, exerciseId, logDate: date, logDateToMs: berlinMidnightMs };
+        // A later session of the day holds the last performance, so a mark of an earlier one reaches only its PR.
+        const backed = isDeload
+          ? affected.filter(({ exerciseId, existing }) => existing?.personalRecord?.logId === logId || !liftedInLaterSession(logs.rows, exerciseId, logId))
+          : affected;
+        const plans = backed.map(({ exerciseId, row, existing }) => {
+          const input = { existing, logs: logs.rows, exerciseId, logDate: logId, logDateToMs: berlinMidnightMs };
           const plan = isDeload
             ? planEntryRevert({ ...input, keepIfNoOther: true })
             : planEntryReplan({ ...input, sets: storedSetsOf(row) as LoggedSet[] });
@@ -1774,11 +1841,11 @@ export function createWriteTools({ repo, writes, now = () => new Date() }: Write
 
         await commit(
           'set_log_deload',
-          () => writes.setLogDeload(date, isDeload, plans.filter(p => p.writesEntry).map(p => p.write)),
+          () => writes.setLogDeload(logId, isDeload, plans.filter(p => p.writesEntry).map(p => p.write)),
           'Call get_recent_logs before any retry.',
         );
         // An unmark that changes nothing in an entry does not list it.
-        return { ok: true, changed: true, date, isDeload, entries: plans.filter(p => isDeload || p.writesEntry).map(p => p.out) };
+        return { ok: true, changed: true, date, sessionId: logId, isDeload, entries: plans.filter(p => isDeload || p.writesEntry).map(p => p.out) };
       }),
   };
 }
@@ -1804,10 +1871,12 @@ export function registerWriteTools(server: McpServer, deps: WriteToolDeps) {
     {
       title: 'Start workout',
       description:
-        `Starts a live workout session: it creates the workout log of today (${WEEK_TIME_ZONE}) from a routine, ` +
+        `Starts a live workout session: it creates a workout log of today (${WEEK_TIME_ZONE}) from a routine, ` +
         `the given one or the one routine scheduled today. Every exercise starts as planned, with a copy of the sets ` +
-        `of its last session. It is refused when today already has a log (log_exists) or a session of today or ` +
-        `yesterday is still open (session_open); it never changes an existing log. After it, call ` +
+        `of its last session. A day can hold several sessions, each with its own sessionId. It is refused while a ` +
+        `session of today or yesterday is open (session_open), at the day's limit (log_exists) and when the routine ` +
+        `already has a session today (routine_done_today): ask whether they do it again, and only then pass repeat ` +
+        `true. It never changes an existing log. After it, call ` +
         `get_current_workout for the targets, log_set for each set and finish_workout at the end. ` +
         `${CONFIRM_NOTE} ${RESULT_NOTE}`,
       inputSchema: writeToolSchemas.start_workout,
@@ -2079,8 +2148,9 @@ export function registerWriteTools(server: McpServer, deps: WriteToolDeps) {
         `Sets the target of the next session of one exercise by hand: sets (weight and reps per set) or hold true (do not ` +
         `progress it now), always with a reason; or clear true to go back to the computed target. Give exactly one of ` +
         `the three (bad_target). It replaces the computed nextTarget in get_current_workout and get_training_summary, ` +
-        `with source "coach". basedOnDate is the day of the newest performed log of the exercise: the target ends by itself ` +
-        `when a newer one exists, so a target set after the first set of a session is logged counts for the next session. ` +
+        `with source "coach". basedOnDate is the day and basedOnLogId the sessionId of the newest performed session of the exercise: ` +
+        `the target ends by itself when a newer session exists, also one of the same day, so a target set after the first set ` +
+        `of a session is logged counts for the next session. ` +
         `The same values again write nothing (changed false). ${CONFIRM_NOTE} ${RESULT_NOTE}`,
       inputSchema: writeToolSchemas.set_coach_target,
       annotations: destructive,
@@ -2110,7 +2180,8 @@ export function registerWriteTools(server: McpServer, deps: WriteToolDeps) {
     {
       title: 'Set log deload',
       description:
-        `Marks the stored workout log of one day, open or closed, as a deload (isDeload true) or takes the mark off (false). ` +
+        `Marks one stored workout session, open or closed, as a deload (isDeload true) or takes the mark off (false). Give ` +
+        `the date; give sessionId too only when that day has several sessions (ambiguous_session lists them). ` +
         `Use it also for a comeback session after a break. A deload is no valid last session: targets, the personal record ` +
         `and the last performance come from the other sessions. The sets, weights and notes of the log never change. ` +
         `entries lists each exercise whose performance entry this log had stamped: restored (from the other logs), kept (no ` +
