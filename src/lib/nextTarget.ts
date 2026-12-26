@@ -1,15 +1,17 @@
 // The progression engine: the next target of an exercise and its stall count, from
 // its past sessions. Pure and with no Firestore import; the MCP tools are its
 // only callers, and the app's own cues (repGoal.ts, progression.ts) do not use it.
+import { isBetterPR, pickBestSet } from '@/lib/pr';
 import type { RepRange } from '@/lib/repGoal';
 import { snapToHalf } from '@/lib/rounding';
+import { compareSessionIds, parseSessionId } from '@/lib/sessionId';
 import { lastPerformedSession } from '@/lib/workoutLogDoc';
-import type { CoachTarget } from '@/types';
+import type { CoachTarget, LoggedSet } from '@/types';
 
 type TargetSet = { reps: number; weight: number };
 
-/** One session where the exercise was lifted, with at least one set that has reps. */
-export type TargetSession = { date: string; isDeload: boolean; sets: TargetSet[] };
+/** One session where the exercise was lifted, with at least one set that has reps. `id` only on a later session of a day. */
+export type TargetSession = { id?: string; date: string; isDeload: boolean; sets: TargetSet[] };
 
 type TargetReason = 'no_range' | 'no_session' | 'mixed_weights' | 'missing_sets' | 'increase' | 'confirm_top' | 'add_rep';
 
@@ -64,10 +66,13 @@ export function exerciseSessions(logs: Record<string, unknown>[], exerciseId: st
       const sets = (session?.sets ?? [])
         .map(s => ({ reps: Number(s.reps) || 0, weight: Number(s.weight) || 0 }))
         .filter(s => s.reps > 0);
-      return session && sets.length > 0 ? [{ date: session.date, isDeload: log.isDeload === true, sets }] : [];
+      if (!session || sets.length === 0) return [];
+      return [{ ...(session.id ? { id: session.id } : {}), date: session.date, isDeload: log.isDeload === true, sets }];
     })
-    .sort((a, b) => a.date.localeCompare(b.date));
+    .sort((a, b) => compareSessionIds(idOf(a), idOf(b)));
 }
+
+const idOf = (session: TargetSession) => session.id ?? session.date;
 
 const repsOf = (session: TargetSession) => session.sets.map(s => s.reps);
 
@@ -172,9 +177,10 @@ function countStalled(valid: TargetSession[], range: RepRange | null): number {
 /** The `coachTarget` of a stored exercise (read as unknown), or null when it is absent or not a full target. */
 export function readCoachTarget(value: unknown): CoachTarget | null {
   if (typeof value !== 'object' || value === null) return null;
-  const { sets, hold, reason, basedOnDate, setAtMs } = value as Record<string, unknown>;
+  const { sets, hold, reason, basedOnDate, basedOnLogId, setAtMs } = value as Record<string, unknown>;
   if (typeof reason !== 'string' || !reason || (basedOnDate !== null && typeof basedOnDate !== 'string')) return null;
-  const common = { reason, basedOnDate, setAtMs: Number(setAtMs) || 0 };
+  const logId = parseSessionId(basedOnLogId) ? { basedOnLogId: basedOnLogId as string } : {};
+  const common = { reason, basedOnDate, ...logId, setAtMs: Number(setAtMs) || 0 };
   if (hold === true) return { hold, ...common };
   if (!Array.isArray(sets) || sets.length === 0) return null;
   const isSet = (s: unknown): s is TargetSet =>
@@ -186,16 +192,41 @@ export function readCoachTarget(value: unknown): CoachTarget | null {
 function activeCoachTarget(target: CoachTarget | null | undefined, sessions: TargetSession[]): CoachNextTarget | null {
   if (!target) return null;
   const { basedOnDate, reason } = target;
-  if (sessions.some(s => basedOnDate === null || s.date > basedOnDate)) return null;
-  const base = sessions.find(s => s.date === basedOnDate);
+  // A target with no session id is based on the first session of its day.
+  const baseId = target.basedOnLogId ?? basedOnDate;
+  if (sessions.some(s => baseId === null || basedOnDate === null || compareSessionIds(idOf(s), baseId) > 0)) return null;
+  const base = sessions.find(s => idOf(s) === baseId);
   const common = { source: 'coach', reason, basedOn: base ? { date: base.date, isDeload: base.isDeload } : null } as const;
   return 'hold' in target ? { ...common, hold: true } : { ...common, weight: weightOf(target), reps: target.sets.map(s => s.reps) };
+}
+
+const totalReps = (session: TargetSession) => repsOf(session).reduce((sum, r) => sum + r, 0);
+
+/** True when `a` beats `b`: the better best set, else more reps in total. */
+function beats(a: TargetSession, b: TargetSession): boolean {
+  const bestA = pickBestSet(a.sets as LoggedSet[]);
+  const bestB = pickBestSet(b.sets as LoggedSet[]);
+  if (isBetterPR(bestA, bestB)) return true;
+  return !isBetterPR(bestB, bestA) && totalReps(a) > totalReps(b);
+}
+
+/**
+ * One session per day, the best one and on a tie the later one, so two sessions
+ * of a day never confirm a top or count as a stall. `sessions` is oldest first.
+ */
+function bestPerDay(sessions: TargetSession[]): TargetSession[] {
+  const days = new Map<string, TargetSession>();
+  for (const session of sessions) {
+    const held = days.get(session.date);
+    if (!held || !beats(held, session)) days.set(session.date, session);
+  }
+  return [...days.values()];
 }
 
 /** The next target, the stall count and the last valid session of one exercise. */
 export function planProgress({ sessions, range, loadIncrementKg, progressionSince, coachTarget }: ProgressInput): Progress {
   const counted = progressionSince ? sessions.filter(s => s.date >= progressionSince) : sessions;
-  const valid = counted.filter(s => !s.isDeload);
+  const valid = bestPerDay(counted.filter(s => !s.isDeload));
   const deload = counted.filter(s => s.isDeload).at(-1);
   const last = valid.at(-1);
   const stalledSessions = countStalled(valid, range);

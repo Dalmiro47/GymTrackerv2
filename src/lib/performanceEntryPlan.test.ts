@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { ExercisePerformanceEntry, LoggedSet } from '@/types';
-import { bestPRFromLogs, needsEntryRevert, needsPRRescan, planEntryReplan, planEntryRevert, planPerformanceEntry } from './performanceEntryPlan';
+import { bestPRFromLogs, liftedInLaterSession, needsEntryRevert, needsPRRescan, planEntryReplan, planEntryRevert, planPerformanceEntry } from './performanceEntryPlan';
 
 const DAY = '2027-01-15';
 const AT = 1_000_000;
@@ -187,4 +187,78 @@ test('planEntryReplan: an entry backed by another deload goes to the newest vali
     fields: { lastPerformedSets: [{ reps: 6, weight: 80 }], lastPerformedDate: 18, personalRecord: own },
     clearPR: false,
   });
+});
+
+// ─── Several sessions on one day ─────────────────────────────────────
+
+const SECOND = `${DAY}_2`;
+/** Like toMs, but it refuses an id: the planner must pass the day of the id. */
+const dayToMs = (day: string) => (/^\d{4}-\d{2}-\d{2}$/.test(day) ? toMs(day) : NaN);
+const sessionLog = (id: string, setRows: Array<[number, number]>, over: Record<string, unknown> = {}, exercise: Record<string, unknown> = {}) =>
+  benchLog(id, setRows, { date: id.slice(0, 10), ...over }, exercise);
+
+test('liftedInLaterSession: a later session of the same day that lifted the exercise outside a deload', () => {
+  const first = sessionLog(DAY, [[8, 80]]);
+  const lifted = (...rows: Array<[string, Record<string, unknown>]>) => liftedInLaterSession(logsOf(first, ...rows), 'bench', DAY);
+  assert.equal(lifted(sessionLog(SECOND, [[8, 80]])), true);
+  assert.equal(lifted(sessionLog(SECOND, [[8, 80]], {}, { performed: false })), false);
+  assert.equal(lifted(sessionLog(SECOND, [[8, 80]], { isDeload: true })), false);
+  assert.equal(lifted(sessionLog(SECOND, [])), false);
+  assert.equal(lifted(sessionLog('2027-01-16', [[8, 80]])), false);
+  assert.equal(liftedInLaterSession(logsOf(first, sessionLog(SECOND, [[8, 80]])), 'bench', SECOND), false);
+  assert.equal(liftedInLaterSession(logsOf(first, sessionLog(SECOND, [[8, 80]])), 'row', DAY), false);
+});
+
+test('planPerformanceEntry: session 1 edited after session 2 keeps the last performance of session 2; a better set still gives a PR', () => {
+  const existing = entry({ lastPerformedDate: AT, lastPerformedSets: [{ reps: 10, weight: 80 }] });
+  const input = { existing, logDate: DAY, achievedAtMs: AT, prFromOtherLogs: null, laterSessionLifted: true };
+  assert.deepEqual(planPerformanceEntry({ ...input, sets: sets([8, 70]) }), { fields: {}, clearPR: false });
+  assert.deepEqual(planPerformanceEntry({ ...input, sets: sets([6, 90]) }), {
+    fields: { personalRecord: { reps: 6, weight: 90, date: AT, logId: DAY } },
+    clearPR: false,
+  });
+});
+
+test('planPerformanceEntry: an entry with lastPerformedDate NaN is refreshed by the next save', () => {
+  const result = plan(entry({ lastPerformedDate: NaN }), sets([8, 70]));
+  assert.deepEqual(result.fields, { lastPerformedSets: [{ reps: 8, weight: 70 }], lastPerformedDate: AT });
+});
+
+test('planEntryRevert: each of two sessions of a day with the same exercise; the other one still counts', () => {
+  const logs = logsOf(sessionLog('2027-01-08', [[8, 80]]), sessionLog(DAY, [[8, 90]]), sessionLog(SECOND, [[6, 95]]));
+  const existing = { lastPerformedDate: 15, lastPerformedSets: [{ reps: 6, weight: 95 }], personalRecord: { reps: 6, weight: 95, date: 15, logId: SECOND } };
+  const of = (logDate: string) => planEntryRevert({ existing, logs, exerciseId: 'bench', logDate, logDateToMs: dayToMs });
+  assert.deepEqual(of(DAY), { fields: { lastPerformedSets: [{ reps: 6, weight: 95 }], lastPerformedDate: 15 }, clearPR: false });
+  assert.deepEqual(of(SECOND), {
+    fields: { lastPerformedSets: [{ reps: 8, weight: 90 }], lastPerformedDate: 15, personalRecord: { reps: 8, weight: 90, date: 15, logId: DAY } },
+    clearPR: false,
+  });
+});
+
+test('planEntryRevert: of the sessions of one day, the newest is the last performance, in any read order', () => {
+  const existing = { lastPerformedDate: 15, lastPerformedSets: [], personalRecord: null };
+  const logs = logsOf(sessionLog(`${DAY}_3`, [[5, 50]]), sessionLog(SECOND, [[6, 60]]), sessionLog(DAY, [[7, 70]]));
+  const out = planEntryRevert({ existing, logs, exerciseId: 'bench', logDate: `${DAY}_3`, logDateToMs: dayToMs });
+  assert.deepEqual(out.fields, { lastPerformedSets: [{ reps: 6, weight: 60 }], lastPerformedDate: 15 });
+});
+
+test('bestPRFromLogs: a PR of a later session keeps its id and has the date of its day', () => {
+  assert.deepEqual(bestPRFromLogs(logsOf(sessionLog(SECOND, [[6, 95]])), 'bench', '', {}, dayToMs), {
+    reps: 6, weight: 95, date: 15, logId: SECOND,
+  });
+});
+
+test('planEntryReplan: an unmarked first session does not replace the last performance of a later one', () => {
+  const existing = { lastPerformedDate: 15, lastPerformedSets: [{ reps: 6, weight: 95 }], personalRecord: { reps: 6, weight: 95, date: 15, logId: SECOND } };
+  const logs = logsOf(sessionLog(DAY, [[8, 90]], { isDeload: true }), sessionLog(SECOND, [[6, 95]]));
+  const out = planEntryReplan({ existing, logs, exerciseId: 'bench', sets: sets([8, 90]), logDate: DAY, logDateToMs: dayToMs });
+  // The entry already holds session 2: nothing is written over it.
+  assert.deepEqual(out, { fields: {}, clearPR: false });
+});
+
+test('planEntryReplan: an unmarked second session is the last performance of the day', () => {
+  const existing = { lastPerformedDate: 15, lastPerformedSets: [{ reps: 8, weight: 90 }], personalRecord: { reps: 8, weight: 90, date: 15, logId: DAY } };
+  const logs = logsOf(sessionLog(DAY, [[8, 90]]), sessionLog(SECOND, [[6, 80]], { isDeload: true }));
+  const out = planEntryReplan({ existing, logs, exerciseId: 'bench', sets: sets([6, 80]), logDate: SECOND, logDateToMs: dayToMs });
+  assert.deepEqual(out.fields, { lastPerformedSets: [{ reps: 6, weight: 80 }], lastPerformedDate: 15 });
 });

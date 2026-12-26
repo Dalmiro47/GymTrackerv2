@@ -14,6 +14,8 @@ import { displayExerciseFields, displayExerciseName } from '@/lib/exerciseDispla
 import { dedupeExercisesByNameAndMuscle } from '@/lib/routineEditing';
 import { MUSCLE_GROUPS_LIST } from '@/lib/constants';
 import { ageFromDateOfBirth } from '@/lib/age';
+import { sessionsBefore } from '@/lib/sessionId';
+import { givesHardSets } from '@/lib/sessionKind';
 
 // ─── Shared: coach profile + exercise library ───────────────────────
 
@@ -94,7 +96,7 @@ export type LogDayContext = {
     personalRecord?: { reps: number; weight: number } | null;
     progressiveOverload?: string;
     setStructure?: string;
-    /** The last few sessions it was actually PERFORMED before this day, newest first. */
+    /** The last few sessions it was actually PERFORMED before this one, newest first. */
     history?: ExerciseSession[];
   }>;
   /** The library minus what is already in today's workout. */
@@ -110,14 +112,13 @@ export type ExerciseSession = {
 const HISTORY_SESSIONS = 3;
 
 /**
- * Last sessions of `exerciseId` strictly before `beforeDate`, newest first.
+ * Last sessions of `exerciseId` before the session `beforeLogId`, newest first.
  * An entry saved as a plan (`performed === false`) is a copy of the previous
  * session, not a lift, so it is skipped; `undefined` predates the flag and counts.
  */
-function recentSessionsFor(logs: WorkoutLog[], exerciseId: string, beforeDate: string): ExerciseSession[] {
+function recentSessionsFor(logs: WorkoutLog[], exerciseId: string, beforeLogId: string): ExerciseSession[] {
   const out: ExerciseSession[] = [];
-  const sorted = [...logs].filter((l) => l.date < beforeDate).sort((a, b) => b.date.localeCompare(a.date));
-  for (const log of sorted) {
+  for (const log of sessionsBefore(logs, beforeLogId)) {
     const ex = log.exercises?.find((e) => e.exerciseId === exerciseId);
     if (!ex || ex.performed === false) continue;
     const sets = (ex.sets ?? [])
@@ -134,7 +135,7 @@ export function serializeLogDayContext(
   log: WorkoutLog | null,
   profile?: CoachProfile,
   availableExercises: Exercise[] = [],
-  /** Logs before this day (any window); used for each exercise's recent history. */
+  /** Logs up to this day (any window); used for each exercise's recent history. */
   recentLogs: WorkoutLog[] = [],
 ): LogDayContext | null {
   if (!log || !log.exercises?.length) return null;
@@ -161,7 +162,7 @@ export function serializeLogDayContext(
         personalRecord: ex.currentPR,
         progressiveOverload: shown.progressiveOverload,
         setStructure: (ex.setStructureOverride ?? ex.setStructure) as string | undefined,
-        history: recentSessionsFor(recentLogs, ex.exerciseId, log.date),
+        history: recentSessionsFor(recentLogs, ex.exerciseId, log.id || log.date),
       };
     }),
   };
@@ -307,8 +308,10 @@ export function buildRoutineReviewContext(
 
     for (const ex of performed) {
       const mg = ex.muscleGroup || 'Unknown';
-      const hardSets = (ex.sets || []).filter((s) => (s.reps ?? 0) >= 5 && (s.reps ?? 0) <= 30).length;
-      week.volumeByMuscle[mg] = (week.volumeByMuscle[mg] || 0) + hardSets;
+      if (givesHardSets(mg)) {
+        const hardSets = (ex.sets || []).filter((s) => (s.reps ?? 0) >= 5 && (s.reps ?? 0) <= 30).length;
+        week.volumeByMuscle[mg] = (week.volumeByMuscle[mg] || 0) + hardSets;
+      }
 
       // Track top lift per exercise
       const shownName = displayExerciseName(ex);
@@ -405,6 +408,7 @@ function buildWeeklyVolumeFlat(logs: WorkoutLog[]) {
     for (const ex of log.exercises ?? []) {
       if (ex.performed === false) continue; // planned copy, not volume
       const mg = ex.muscleGroup || 'Unknown';
+      if (!givesHardSets(mg)) continue;
       const hardSets = (ex.sets || []).filter((s) => (s.reps ?? 0) >= 5 && (s.reps ?? 0) <= 30).length;
       byWeek[wk][mg] = (byWeek[wk][mg] || 0) + hardSets;
     }
@@ -459,7 +463,7 @@ export function buildExerciseLibraryContext(
     for (const ex of log.exercises ?? []) {
       if (ex.performed === false) continue;
       if ((lastDone.get(ex.exerciseId) ?? '') < log.date) lastDone.set(ex.exerciseId, log.date);
-      if (log.isDeload) continue;
+      if (log.isDeload || !givesHardSets(ex.muscleGroup)) continue;
       const mg = ex.muscleGroup || 'Unknown';
       setsByMuscle[mg] = (setsByMuscle[mg] ?? 0) +
         (ex.sets ?? []).filter((s) => (s.reps ?? 0) >= 5 && (s.reps ?? 0) <= 30).length;

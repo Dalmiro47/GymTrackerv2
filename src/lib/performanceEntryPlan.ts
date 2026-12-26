@@ -8,6 +8,7 @@
  */
 import type { ExercisePerformanceEntry, LoggedSet, PersonalRecord } from '@/types';
 import { isBetterPR, pickBestSet, validWorkingSets } from '@/lib/pr';
+import { compareSessionIds, sessionDay } from '@/lib/sessionId';
 import { lastPerformedSession } from '@/lib/workoutLogDoc';
 
 type StoredEntry = Partial<ExercisePerformanceEntry> | null;
@@ -36,22 +37,27 @@ export type PerformanceEntryPlanInput = {
   existing: StoredEntry;
   /** The sets of the exercise in the log being saved. */
   sets: LoggedSet[];
-  /** The log's id, "YYYY-MM-DD". */
+  /** The log's session id: its day, "YYYY-MM-DD", or a later session of that day. */
   logDate: string;
   /** Midnight of the log's day, in ms. */
   achievedAtMs: number;
   /** The best set of every other log; read only when `needsPRRescan` is true. */
   prFromOtherLogs: PersonalRecord | null;
+  /** True when a later session of the same day lifted the exercise (`liftedInLaterSession`). */
+  laterSessionLifted?: boolean;
 };
 
-export function planPerformanceEntry({ existing, sets, logDate, achievedAtMs, prFromOtherLogs }: PerformanceEntryPlanInput): PerformanceEntryPlan {
+export function planPerformanceEntry({ existing, sets, logDate, achievedAtMs, prFromOtherLogs, laterSessionLifted }: PerformanceEntryPlanInput): PerformanceEntryPlan {
   const bestToday = pickBestSet(sets);
   const fields: PerformanceEntryPlan['fields'] = {};
 
   // Only refresh "last performed" when this log is at least as recent as
-  // the stored one — back-filling an older day must not overwrite it.
-  const existingLastDate = existing?.lastPerformedDate ?? null;
-  if (existingLastDate === null || achievedAtMs >= existingLastDate) {
+  // the stored one — back-filling an older day, or editing an earlier session
+  // of a day, must not overwrite it. A stored NaN is no date: it would block
+  // every later refresh.
+  const stored = existing?.lastPerformedDate;
+  const existingLastDate = Number.isFinite(stored) ? (stored as number) : null;
+  if (!laterSessionLifted && (existingLastDate === null || achievedAtMs >= existingLastDate)) {
     fields.lastPerformedSets = validWorkingSets(sets);
     fields.lastPerformedDate = achievedAtMs;
   }
@@ -85,7 +91,7 @@ type StoredLogDoc = { id: string; data: Record<string, unknown> };
 
 /**
  * The best set of `exerciseId` over `logs` (except `excludeLogId`) as a PR, or null
- * when nothing remains. `logDateToMs` turns a log id into the PR's date.
+ * when nothing remains. `logDateToMs` turns the log's day into the PR's date.
  */
 export function bestPRFromLogs(
   logs: StoredLogDoc[],
@@ -111,7 +117,7 @@ export function bestPRFromLogs(
     if (exerciseInLog.performed === false) continue;
     const candidate = pickBestSet(exerciseInLog.sets ?? []);
     if (isBetterPR(candidate, best)) {
-      best = { reps: candidate!.reps, weight: candidate!.weight, date: logDateToMs(log.id), logId: log.id };
+      best = { reps: candidate!.reps, weight: candidate!.weight, date: logDateToMs(sessionDay(log.id)), logId: log.id };
     }
   }
   return best;
@@ -136,8 +142,8 @@ export type EntryRevertInput = {
   exerciseId: string;
   /** The log whose sets of the exercise are gone (removed, or down to none). */
   logDate: string;
-  /** Turns a log id into the midnight the entry stores. */
-  logDateToMs: (logId: string) => number;
+  /** Turns a log's day into the midnight the entry stores. */
+  logDateToMs: (day: string) => number;
   /** True leaves the entry as stored when no other session was lifted outside a deload (a deload mark). */
   keepIfNoOther?: boolean;
 };
@@ -146,9 +152,21 @@ export type EntryRevertInput = {
 const hasLiftedSets = (log: StoredLogDoc, exerciseId: string): boolean =>
   !!lastPerformedSession([log.data], exerciseId)?.sets.some(s => Number(s.reps) > 0);
 
+/**
+ * True when a later session of the day of `logId` lifted the exercise outside a
+ * deload. The entry's date names a day only, so this session's sets must stay.
+ */
+export function liftedInLaterSession(logs: StoredLogDoc[], exerciseId: string, logId: string): boolean {
+  return logs.some(
+    log => sessionDay(log.id) === sessionDay(logId) && compareSessionIds(log.id, logId) > 0 && hasLiftedSets(log, exerciseId),
+  );
+}
+
 /** The last performance as the newest of `logs` outside a deload holds it, or [] and null when there is none. */
-function lastPerformanceFrom(logs: StoredLogDoc[], exerciseId: string, logDateToMs: (logId: string) => number) {
-  const newestFirst = [...logs].sort((a, b) => b.id.localeCompare(a.id)).map(log => ({ ...log.data, date: log.id }));
+function lastPerformanceFrom(logs: StoredLogDoc[], exerciseId: string, logDateToMs: (day: string) => number) {
+  const newestFirst = [...logs]
+    .sort((a, b) => compareSessionIds(b.id, a.id))
+    .map(log => ({ ...log.data, id: log.id, date: sessionDay(log.id) }));
   const last = lastPerformedSession(newestFirst, exerciseId);
   return last
     ? { lastPerformedSets: validWorkingSets(last.sets as LoggedSet[]), lastPerformedDate: logDateToMs(last.date) }
@@ -174,7 +192,7 @@ export function planEntryRevert({ existing, logs, exerciseId, logDate, logDateTo
     if (others.length === 0) return { fields, clearPR };
   }
 
-  if (existing.lastPerformedDate === logDateToMs(logDate)) {
+  if (existing.lastPerformedDate === logDateToMs(sessionDay(logDate))) {
     Object.assign(fields, lastPerformanceFrom(others, exerciseId, logDateToMs));
   }
 
@@ -205,7 +223,7 @@ export function planEntryReplan({ existing, logs, exerciseId, sets, logDate, log
   const prFromOtherLogs = bestPRFromLogs(others, exerciseId, logDate, { skipDeload: true }, logDateToMs);
 
   const restored: PerformanceEntryPlan['fields'] = {};
-  if (deloads.some(log => logDateToMs(log.id) === existing?.lastPerformedDate)) {
+  if (deloads.some(log => logDateToMs(sessionDay(log.id)) === existing?.lastPerformedDate)) {
     Object.assign(restored, lastPerformanceFrom(others, exerciseId, logDateToMs));
   }
   const prFromDeload = deloads.some(log => log.id === existing?.personalRecord?.logId);
@@ -215,8 +233,9 @@ export function planEntryReplan({ existing, logs, exerciseId, sets, logDate, log
     existing: { ...existing, ...restored, ...(prFromDeload ? { personalRecord: prFromOtherLogs } : {}) },
     sets,
     logDate,
-    achievedAtMs: logDateToMs(logDate),
+    achievedAtMs: logDateToMs(sessionDay(logDate)),
     prFromOtherLogs,
+    laterSessionLifted: liftedInLaterSession(logs, exerciseId, logDate),
   });
   const fields = { ...restored, ...plan.fields };
   return { fields, clearPR: plan.clearPR || (prFromDeload && !fields.personalRecord) };

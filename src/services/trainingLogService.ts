@@ -2,7 +2,9 @@
 /**
  * @fileOverview Service functions for interacting with Firestore for training logs.
  * - saveWorkoutLog: Saves or updates the workout log for a specific date.
- * - getWorkoutLog: Fetches the workout log for a specific date.
+ * - getWorkoutLog: Fetches the log of one session.
+ * - getDayLogs: Every session of one day, in session order.
+ * - createWorkoutSession: Stores a new second or later session of a day, in a transaction.
  * - deleteWorkoutLog: Deletes the workout log for a specific date and takes what it stamped off the performance entries.
  * - saveExercisePerformanceEntry / saveExercisePerformanceEntries: Save/update the performance snapshot (last session & PR) per exercise.
  * - recheckPersonalRecord: Manual, user-triggered PR audit for one exercise (rescans every log; can lower or clear the PR).
@@ -28,15 +30,20 @@ import {
   limit,
   deleteField,
   writeBatch,
+  runTransaction,
 } from 'firebase/firestore';
 import { parseISO, startOfMonth, endOfMonth, format as fmt } from 'date-fns';
 import { stripUndefinedDeep } from '@/lib/sanitize';
-import { bestPRFromLogs, needsEntryRevert, needsPRRescan, planEntryRevert, planPerformanceEntry, type PerformanceEntryPlan } from '@/lib/performanceEntryPlan';
+import { bestPRFromLogs, liftedInLaterSession, needsEntryRevert, needsPRRescan, planEntryRevert, planPerformanceEntry, type PerformanceEntryPlan } from '@/lib/performanceEntryPlan';
+import { claimSessionId, compareSessionIds, MAX_SESSION_SEQ, parseSessionId, sessionDay, sessionIdsOfDay, sessionsBefore } from '@/lib/sessionId';
+import { monthLogFlags } from '@/lib/deload';
 import { buildWorkoutLogDoc } from '@/lib/workoutLogDoc';
 import { cachedFetch, invalidateCache } from '@/lib/sessionCache';
 
 const getUserWorkoutLogsCollectionPath = (userId: string) => `users/${userId}/workoutLogs`;
 const getUserPerformanceEntriesCollectionPath = (userId: string) => `users/${userId}/performanceEntries`;
+/** How many past logs of an exercise the pre-fill reads. */
+const PREFILL_LOGS = 10;
 
 // Every cached read derived from workoutLogs (and the perf snapshots built on
 // them) shares this prefix, so one prefix invalidation on any log write keeps
@@ -68,6 +75,17 @@ export const saveWorkoutLog = async (userId: string, date: string, workoutLogPay
   }
 };
 
+/** A stored log with the defaults old documents lack (backward compatibility, and the UI). */
+const normalizeLog = (logData: WorkoutLog): WorkoutLog => ({
+  ...logData,
+  exercises: (logData.exercises || []).map(ex => ({
+    ...ex,
+    isProvisional: ex.isProvisional ?? false,
+    setStructure: ex.setStructure ?? 'normal',
+    setStructureOverride: ex.setStructureOverride ?? null,
+  })),
+});
+
 export const getWorkoutLog = async (userId: string, date: string): Promise<WorkoutLog | null> => {
   if (!userId) {
     throw new Error("User ID is required.");
@@ -79,18 +97,7 @@ export const getWorkoutLog = async (userId: string, date: string): Promise<Worko
   return cachedFetch(`${logsCachePrefix(userId)}:log:${date}`, async () => {
     try {
       const docSnap = await getDoc(logDocRef);
-      if (docSnap.exists()) {
-        const logData = docSnap.data() as WorkoutLog;
-        // Normalize exercises for backward compatibility (and UI)
-        const exercisesNormalized = (logData.exercises || []).map(ex => ({
-          ...ex,
-          isProvisional: ex.isProvisional ?? false,
-          setStructure: ex.setStructure ?? 'normal',
-          setStructureOverride: ex.setStructureOverride ?? null,
-        }));
-        return { ...logData, exercises: exercisesNormalized };
-      }
-      return null;
+      return docSnap.exists() ? normalizeLog(docSnap.data() as WorkoutLog) : null;
     } catch (error: any) {
       console.error(`[SERVICE] Error fetching workout log for userId: ${userId}, date: ${date}:`, error);
       throw new Error(`Failed to fetch workout log. ${error.message}`);
@@ -99,8 +106,49 @@ export const getWorkoutLog = async (userId: string, date: string): Promise<Worko
 };
 
 
+/** Every session of the day ("YYYY-MM-DD"), in session order. Each `id` is the document id. */
+export const getDayLogs = async (userId: string, day: string): Promise<WorkoutLog[]> => {
+  if (!userId) throw new Error("User ID is required.");
+  if (!day) throw new Error("Date is required to fetch a workout log.");
+  return cachedFetch(`${logsCachePrefix(userId)}:day:${day}`, async () => {
+    try {
+      const logsCol = collection(db, getUserWorkoutLogsCollectionPath(userId));
+      const snap = await getDocsFromServer(query(logsCol, where('date', '==', day)));
+      return snap.docs
+        .filter(docSnap => parseSessionId(docSnap.id)?.day === day)
+        .map(docSnap => ({ ...normalizeLog(docSnap.data() as WorkoutLog), id: docSnap.id }))
+        .sort((a, b) => compareSessionIds(a.id, b.id));
+    } catch (error: any) {
+      console.error(`[SERVICE] Error fetching the sessions of ${day}, user ${userId}:`, error);
+      throw new Error(`Failed to fetch workout log. ${error.message}`);
+    }
+  });
+};
+
 /**
- * Deletes a day's log and takes what it stamped off the performance entries of
+ * Stores a new second or later session of `day` under the next free number and
+ * returns its id, or null when the day is full. A transaction: it reads every
+ * session of the day, never writes over one, and fails with no connection, so
+ * nothing is left pending. Its errors keep their Firestore code.
+ */
+export const createWorkoutSession = async (userId: string, day: string, payload: WorkoutLog): Promise<string | null> => {
+  if (!userId) throw new Error("User ID is required.");
+  const logRef = (id: string) => doc(db, getUserWorkoutLogsCollectionPath(userId), id);
+  // The cache is dropped also after a failure: a lost reply can hide a stored session.
+  return runTransaction(db, async transaction => {
+    const snaps = await Promise.all(sessionIdsOfDay(day).map(sessionId => transaction.get(logRef(sessionId))));
+    const stored = snaps.flatMap(snap => (snap.exists() ? [{ id: snap.id, exercises: (snap.data() as WorkoutLog).exercises }] : []));
+    const claimed = claimSessionId(day, stored, payload.exercises.map(ex => ex.id));
+    // A session that is already this one is left to the merge save that follows.
+    if (claimed && !stored.some(s => s.id === claimed)) {
+      transaction.set(logRef(claimed), buildWorkoutLogDoc(claimed, payload).doc);
+    }
+    return claimed;
+  }).finally(() => invalidateCache(logsCachePrefix(userId)));
+};
+
+/**
+ * Deletes a session's log and takes what it stamped off the performance entries of
  * `exerciseIds`, in ONE batch: a failure leaves both the log and the entries as they were.
  */
 export const deleteWorkoutLog = async (userId: string, date: string, exerciseIds: string[]): Promise<void> => {
@@ -122,15 +170,16 @@ export const deleteWorkoutLog = async (userId: string, date: string, exerciseIds
 };
 
 export type MonthLogFlags = {
-  logged: string[];  // non-deload days (isDeload !== true)
-  deload: string[];  // deload days (isDeload === true)
+  logged: string[];  // days with no deload session, each once
+  deload: string[];  // days with a deload session, each once
+  sessions: string[]; // the day of every session
 };
 
 export const getMonthLogFlags = async (
   userId: string,
   month: Date
 ): Promise<MonthLogFlags> => {
-  if (!userId) return { logged: [], deload: [] };
+  if (!userId) return { logged: [], deload: [], sessions: [] };
 
   const logsCollectionRef = collection(db, getUserWorkoutLogsCollectionPath(userId));
   const start = fmt(startOfMonth(month), 'yyyy-MM-dd');
@@ -145,21 +194,7 @@ export const getMonthLogFlags = async (
         orderBy('date', 'asc')
       );
       const snap = await getDocsFromServer(q);
-
-      const logged: string[] = [];
-      const deload: string[] = [];
-
-      snap.forEach(docSnap => {
-        const id = docSnap.id; // "yyyy-MM-dd"
-        const data = docSnap.data() as WorkoutLog;
-        if (data?.isDeload === true) {
-          deload.push(id);
-        } else {
-          logged.push(id);
-        }
-      });
-
-      return { logged, deload };
+      return monthLogFlags(snap.docs.map(docSnap => docSnap.data() as WorkoutLog));
     } catch (e) {
       console.error('[SERVICE] getMonthLogFlags error:', e);
       throw e; // never cache a failure as "no logs"
@@ -240,7 +275,8 @@ export type PerformanceEntryInput = {
 
 type PersonalRecordValue = ExercisePerformanceEntry['personalRecord'];
 
-const logDateToMs = (logId: string) => Timestamp.fromDate(parseISO(logId)).toMillis();
+// A session id is turned into its day first: `parseISO` cannot read "_2".
+const logDateToMs = (logId: string) => Timestamp.fromDate(parseISO(sessionDay(logId))).toMillis();
 
 /**
  * Scans ALL logs containing `exerciseId` (except `excludeLogId`) and returns the
@@ -347,7 +383,13 @@ export const saveExercisePerformanceEntries = async (
   if (!logDate) throw new Error("Log date is required for PR tracking.");
   if (entries.length === 0) return new Map();
 
-  const achievedAtMs = Timestamp.fromDate(parseISO(logDate)).toMillis();
+  const achievedAtMs = logDateToMs(logDate);
+  // All sessions of the day, read once and only when an entry already holds this day.
+  let dayLogs: Promise<Parameters<typeof liftedInLaterSession>[0]> | undefined;
+  const readDayLogs = () =>
+    (dayLogs ??= getDocsFromServer(
+      query(collection(db, getUserWorkoutLogsCollectionPath(userId)), where('date', '==', sessionDay(logDate))),
+    ).then(snap => snap.docs.map(docSnap => ({ id: docSnap.id, data: docSnap.data() }))));
 
   try {
     const prepared = await Promise.all(
@@ -362,12 +404,17 @@ export const saveExercisePerformanceEntries = async (
         const prFromOtherLogs = needsPRRescan(existing, sets, logDate)
           ? await recomputePRFromLogs(userId, exerciseId, logDate)
           : null;
+        // A later session of the day keeps the last performance.
+        const laterSessionLifted =
+          existing?.lastPerformedDate === achievedAtMs &&
+          liftedInLaterSession(await readDayLogs(), exerciseId, logDate);
         const plan = planPerformanceEntry({
           existing,
           sets,
           logDate,
           achievedAtMs,
           prFromOtherLogs,
+          laterSessionLifted,
         });
         return { exerciseId, ref, payload: entryPayload(plan), personalRecord: plannedPR(existing, plan) };
       })
@@ -534,25 +581,27 @@ const performedSessionsForExercise = (
   });
 
 /**
- * The PR of an exercise plus the sets to pre-fill it with on the day `beforeDate`
- * ("YYYY-MM-DD"): those of the newest non-deload log BEFORE that day that holds at
- * least one set of it, so back-filling an older day never copies a later session.
+ * The PR of an exercise plus the sets to pre-fill it with in the session
+ * `beforeLogId`: those of the newest non-deload log of an EARLIER session that
+ * holds at least one set of it, so back-filling never copies a later session.
  */
 export const getLastNonDeloadPerformance = async (
   userId: string,
   exerciseId: string,
-  beforeDate: string
+  beforeLogId: string
 ): Promise<ExercisePerformanceEntry | null> => {
     if (!userId || !exerciseId) return null;
 
-    return cachedFetch(`${perfCacheKey(userId, exerciseId)}:${beforeDate}`, async () => {
+    return cachedFetch(`${perfCacheKey(userId, exerciseId)}:${beforeLogId}`, async () => {
         const logsColRef = collection(db, getUserWorkoutLogsCollectionPath(userId));
         const q = query(
             logsColRef,
             where("exerciseIds", "array-contains", exerciseId),
-            where("date", "<", beforeDate),
+            where("date", "<=", sessionDay(beforeLogId)),
             orderBy("date", "desc"),
-            limit(10) // Fetch a few recent logs to find a non-deload one
+            // Fetch a few recent logs to find a non-deload one. The query also returns
+            // the open and later sessions of the day: the extra room is for them.
+            limit(PREFILL_LOGS + MAX_SESSION_SEQ)
         );
 
         // The overall performance entry (definitive PR) and the recent-logs
@@ -562,7 +611,10 @@ export const getLastNonDeloadPerformance = async (
             getLastLoggedPerformance(userId, exerciseId),
             getDocsFromServer(q),
         ]);
-        const recentLogs = logsSnap.docs.map(doc => doc.data() as WorkoutLog);
+        const recentLogs = sessionsBefore(
+            logsSnap.docs.map(doc => ({ ...(doc.data() as WorkoutLog), id: doc.id })),
+            beforeLogId,
+        ).slice(0, PREFILL_LOGS);
 
         let lastSets: PerformanceSet[] = [];
         let lastDate: number | null = null;
@@ -578,7 +630,7 @@ export const getLastNonDeloadPerformance = async (
         }
 
         const entryDate = overallPerformanceEntry?.lastPerformedDate ?? null;
-        if (lastSets.length === 0 && entryDate !== null && entryDate < logDateToMs(beforeDate)) {
+        if (lastSets.length === 0 && entryDate !== null && entryDate < logDateToMs(beforeLogId)) {
             // Fallback to the overall last performance if no specific non-deload log is found
             lastSets = overallPerformanceEntry?.lastPerformedSets ?? [];
             lastDate = entryDate;

@@ -246,3 +246,25 @@ test('source: an app save of a log that is already a deload keeps its stored del
   assert.equal(doc.deloadApplied, true);
   assert.equal(clearFields.includes('deloadParams'), false);
 });
+
+// ─── Several sessions on one day ─────────────────────────────────────
+
+test('buildWorkoutLogDoc: a later session of a day has its own id and the day as date', () => {
+  const { doc } = buildWorkoutLogDoc(`${DATE}_2`, payload());
+  assert.deepEqual([doc.id, doc.date], [`${DATE}_2`, DATE]);
+});
+
+test('lastPerformedSession: the id of a later session of a day is kept', () => {
+  const later = [{ id: '2027-01-08_2', date: '2027-01-08', exercises: [{ exerciseId: 'bench', sets: [{ reps: 8, weight: 80 }] }] }];
+  assert.deepEqual(lastPerformedSession(later, 'bench'), { id: '2027-01-08_2', date: '2027-01-08', sets: [{ reps: 8, weight: 80 }] });
+});
+
+test('source: the app reads sessions up to the day, keeps 10 past logs and protects a later session', () => {
+  const source = readFileSync(new URL('../services/trainingLogService.ts', import.meta.url), 'utf8');
+  assert.match(source, /where\("date", "<=", sessionDay\(beforeLogId\)\)/);
+  assert.match(source, /limit\(PREFILL_LOGS \+ MAX_SESSION_SEQ\)/);
+  assert.match(source, /sessionsBefore\([\s\S]*?beforeLogId,?\s*\)\.slice\(0, PREFILL_LOGS\)/);
+  // The other sessions of the day are read only when the entry already holds this day.
+  assert.match(source, /existing\?\.lastPerformedDate === achievedAtMs &&\s*liftedInLaterSession\(/);
+  assert.match(source, /parseISO\(sessionDay\(logId\)\)/);
+});

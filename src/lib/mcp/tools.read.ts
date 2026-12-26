@@ -10,6 +10,8 @@ import { displayExerciseName } from '@/lib/exerciseDisplay';
 import { DEFAULT_LANGUAGE, isLanguage, type Language } from '@/i18n';
 import { exerciseSessions, planProgress, readCoachTarget } from '@/lib/nextTarget';
 import { parseRepRange } from '@/lib/repGoal';
+import { MAX_SESSION_SEQ, compareSessionIds, sessionDay, sessionsBefore } from '@/lib/sessionId';
+import { sessionKind } from '@/lib/sessionKind';
 import { groupMarks } from '@/lib/setStructureGroups';
 import { lastSessionOrDeload } from '@/lib/workoutLogDoc';
 import { withTimeout } from './limits';
@@ -149,7 +151,10 @@ const setsOut = (v: unknown) =>
  */
 const statusOf = (ex: Record<string, unknown>) => (ex.performed === false ? 'planned' : 'performed');
 
-const logDate = (doc: RawDoc) => str(doc.data.date) ?? doc.id;
+const logDate = (doc: RawDoc) => str(doc.data.date) ?? sessionDay(doc.id);
+
+/** Logs in session order, the oldest first; the repo orders them by day only. */
+const inSessionOrder = (rows: RawDoc[]) => [...rows].sort((a, b) => compareSessionIds(a.id, b.id));
 
 /** `sessionOpen: true` while a workout session started by start_workout is not finished; nothing otherwise. */
 const openMark = (doc: RawDoc) => (doc.data.sessionOpen === true ? { sessionOpen: true as const } : {});
@@ -321,11 +326,13 @@ export function createReadTools(repo: ReadToolsRepo, now: () => Date = () => new
     get_recent_logs: ({ days }: Args<'get_recent_logs'>) =>
       safe('get_recent_logs', 'Could not read the workout logs. Try again later.', async () => {
         const from = cutoffYmd(now(), days);
-        // One doc per day: `days` back plus today.
-        const [list, profile] = await Promise.all([repo.getLogsSince(from, days + 1), repo.getProfile()]);
+        // One doc per session: `days` back plus today.
+        const [list, profile] = await Promise.all([repo.getLogsSince(from, (days + 1) * MAX_SESSION_SEQ), repo.getProfile()]);
         const language = languageOf(profile);
-        const logs = list.rows.map(doc => ({
+        const logs = inSessionOrder(list.rows).reverse().map(doc => ({
           date: logDate(doc),
+          sessionId: doc.id,
+          kind: sessionKind(doc.data.exercises),
           routineId: str(doc.data.routineId),
           routineName: str(doc.data.routineName),
           isDeload: doc.data.isDeload === true,
@@ -351,15 +358,16 @@ export function createReadTools(repo: ReadToolsRepo, now: () => Date = () => new
     get_exercise_history: ({ exerciseId, days, limit }: Args<'get_exercise_history'>) =>
       safe('get_exercise_history', 'Could not read the exercise history. Try again later.', async () => {
         const from = cutoffYmd(now(), days);
-        const [list, profile] = await Promise.all([repo.getLogsSince(from, days + 1), repo.getProfile()]);
-        const matches = list.rows
+        const [list, profile] = await Promise.all([repo.getLogsSince(from, (days + 1) * MAX_SESSION_SEQ), repo.getProfile()]);
+        const matches = inSessionOrder(list.rows)
+          .reverse()
           .flatMap(doc => {
             const ex = records(doc.data.exercises).find(e => e.exerciseId === exerciseId);
-            return ex ? [{ date: logDate(doc), isDeload: doc.data.isDeload === true, ex }] : [];
-          })
-          .sort((a, b) => b.date.localeCompare(a.date));
-        const sessions = matches.slice(0, limit).map(({ date, isDeload, ex }) => ({
+            return ex ? [{ date: logDate(doc), sessionId: doc.id, isDeload: doc.data.isDeload === true, ex }] : [];
+          });
+        const sessions = matches.slice(0, limit).map(({ date, sessionId, isDeload, ex }) => ({
           date,
+          sessionId,
           isDeload,
           status: statusOf(ex),
           sets: setsOut(ex.sets),
@@ -387,8 +395,8 @@ export function createReadTools(repo: ReadToolsRepo, now: () => Date = () => new
       safe('get_current_workout', 'Could not read the workout session. Try again later.', async () => {
         const today = berlinYmd(now());
         // A session that runs past midnight keeps the day it started on, so yesterday counts too.
-        const recent = await repo.getLogsBetween(addDays(today, -1), today, 2);
-        const doc = recent.rows.filter(row => row.data.sessionOpen === true).sort((a, b) => b.id.localeCompare(a.id))[0];
+        const recent = await repo.getLogsBetween(addDays(today, -1), today, 2 * MAX_SESSION_SEQ);
+        const doc = inSessionOrder(recent.rows).filter(row => row.data.sessionOpen === true).at(-1);
         if (!doc) return jsonResult({ today, timeZone: WEEK_TIME_ZONE, session: null });
 
         const date = logDate(doc);
@@ -399,13 +407,13 @@ export function createReadTools(repo: ReadToolsRepo, now: () => Date = () => new
         const logged = records(doc.data.exercises);
         const ids = [...new Set(logged.map(ex => str(ex.exerciseId)).filter(isSafeDocId))];
         const [history, profile, library] = await Promise.all([
-          repo.getLogsSince(addDays(date, -LAST_SESSION_WINDOW_DAYS), LAST_SESSION_WINDOW_DAYS + 1),
+          repo.getLogsSince(addDays(date, -LAST_SESSION_WINDOW_DAYS), (LAST_SESSION_WINDOW_DAYS + 2) * MAX_SESSION_SEQ),
           repo.getProfile(),
           Promise.all(ids.map(async id => [id, await repo.getExercise(id)] as const)).then(rows => new Map(rows)),
         ]);
         const language = languageOf(profile);
-        // Newest first; the session's own log and anything later is not a past session.
-        const past = history.rows.filter(row => logDate(row) < date).map(row => row.data);
+        // Newest first: every session before the open one, earlier ones of its day included.
+        const past = sessionsBefore(history.rows.map(row => ({ ...row.data, id: row.id, date: logDate(row) })), doc.id);
 
         const structures = logged.map(ex => ({
           id: str(ex.exerciseId) ?? '',
@@ -449,6 +457,7 @@ export function createReadTools(repo: ReadToolsRepo, now: () => Date = () => new
           timeZone: WEEK_TIME_ZONE,
           session: {
             date,
+            sessionId: doc.id,
             routineId: str(doc.data.routineId),
             routineName: str(doc.data.routineName),
             sessionOpen: true,
@@ -469,13 +478,13 @@ export function createReadTools(repo: ReadToolsRepo, now: () => Date = () => new
         const firstMonday = weekRange(isoWeekOf(addDays(today, -7 * (weeks - 1))))?.monday ?? windowStart;
         const from = firstMonday < windowStart ? firstMonday : windowStart;
         const [logList, routines, exercises, profile] = await Promise.all([
-          repo.getLogsBetween(from, today, LAST_SESSION_WINDOW_DAYS + 2),
+          repo.getLogsBetween(from, today, (LAST_SESSION_WINDOW_DAYS + 2) * MAX_SESSION_SEQ),
           repo.listRoutines(),
           repo.listExercises(),
           repo.getProfile(),
         ]);
         const language = languageOf(profile);
-        const logs = logList.rows.map(row => ({ ...row.data, date: logDate(row) }));
+        const logs = logList.rows.map(row => ({ ...row.data, id: row.id, date: logDate(row) }));
         const library = new Map(exercises.rows.map(row => [row.id, row]));
 
         // An exercise of several routines appears once, where it comes first.
@@ -529,15 +538,16 @@ export function createReadTools(repo: ReadToolsRepo, now: () => Date = () => new
         const range = weekRange(week ?? currentWeek);
         if (!range) return errorResult(`"${week}" is not an ISO week. Use YYYY-Www, for example ${currentWeek}.`);
 
-        // One doc per day: a week holds at most seven.
+        // One log per session and one schedule doc per day.
         const [logList, scheduleList, routineList, profile] = await Promise.all([
-          repo.getLogsBetween(range.monday, range.sunday, 7),
+          repo.getLogsBetween(range.monday, range.sunday, 7 * MAX_SESSION_SEQ),
           repo.getScheduleBetween(range.monday, range.sunday, 7),
           repo.listRoutines(),
           repo.getProfile(),
         ]);
         const language = languageOf(profile);
-        const logsByDate = new Map(logList.rows.map(doc => [logDate(doc), doc]));
+        const logsByDate = new Map<string, RawDoc[]>();
+        for (const doc of inSessionOrder(logList.rows)) logsByDate.set(logDate(doc), [...(logsByDate.get(logDate(doc)) ?? []), doc]);
         const scheduleByDate = new Map(scheduleList.rows.map(doc => [logDate(doc), readScheduleItems(doc.data.items)]));
 
         // History and, when the list does not hold it, the document of each routine used this week.
@@ -558,15 +568,11 @@ export function createReadTools(repo: ReadToolsRepo, now: () => Date = () => new
         );
 
         const performedRoutineIds = new Set<string>();
-        let sessionsDone = 0;
+        let daysTrained = 0;
+        let strengthSessions = 0;
+        let cardioSessions = 0;
 
-        const days = range.days.map(date => {
-          const doc = logsByDate.get(date);
-          // A day with no schedule document and a day with no items read the same.
-          const items = scheduleByDate.get(date) ?? [];
-          const scheduled = items.length > 0 ? items : null;
-          if (!doc) return { date, session: null, scheduled };
-
+        const sessionOut = (date: string, doc: RawDoc) => {
           const routineId = str(doc.data.routineId);
           const reads = routineId ? routineReads.get(routineId) : undefined;
           const plan = reads ? routinePlanOn(date, reads.history, reads.current) : null;
@@ -594,36 +600,51 @@ export function createReadTools(repo: ReadToolsRepo, now: () => Date = () => new
           ];
 
           const performed = exercises.some(ex => ex.status === 'performed');
+          const kind = sessionKind(doc.data.exercises);
           if (performed) {
-            sessionsDone++;
             if (routineId) performedRoutineIds.add(routineId);
+            if (kind === 'strength') strengthSessions++;
+            if (kind === 'cardio') cardioSessions++;
           }
           return {
-            date,
-            session: {
-              routineId,
-              routineName: str(doc.data.routineName),
-              isDeload: doc.data.isDeload === true,
-              status: performed ? 'performed' : 'planned',
-              ...openMark(doc),
-              routineBasis: plan?.basis,
-              notes: str(doc.data.notes),
-              exercises,
-            },
-            scheduled,
+            sessionId: doc.id,
+            kind,
+            routineId,
+            routineName: str(doc.data.routineName),
+            isDeload: doc.data.isDeload === true,
+            status: performed ? 'performed' : 'planned',
+            ...openMark(doc),
+            routineBasis: plan?.basis,
+            notes: str(doc.data.notes),
+            exercises,
           };
+        };
+
+        const days = range.days.map(date => {
+          // A day with no schedule document and a day with no items read the same.
+          const items = scheduleByDate.get(date) ?? [];
+          const scheduled = items.length > 0 ? items : null;
+          const sessions = (logsByDate.get(date) ?? []).map(doc => sessionOut(date, doc));
+          const done = sessions.filter(s => s.status === 'performed');
+          if (done.length > 0) daysTrained++;
+          const session = done.find(s => s.kind === 'strength') ?? sessions[0] ?? null;
+          return { date, session, sessions, scheduled };
         });
 
         const daysPerWeekTarget = toCoachProfile(profile).daysPerWeekTarget ?? null;
-        return jsonResult({
+        // Compact: the session of a day is also the first or a later entry of its sessions.
+        return compactJsonResult({
           week: range.week,
           monday: range.monday,
           sunday: range.sunday,
           today,
           timeZone: WEEK_TIME_ZONE,
           daysPerWeekTarget,
-          sessionsDone,
-          sessionsRemaining: daysPerWeekTarget === null ? null : Math.max(0, daysPerWeekTarget - sessionsDone),
+          sessionsDone: daysTrained,
+          sessionsRemaining: daysPerWeekTarget === null ? null : Math.max(0, daysPerWeekTarget - daysTrained),
+          daysTrained,
+          strengthSessions,
+          cardioSessions,
           routinesNotDone: routineList.rows
             .filter(doc => !performedRoutineIds.has(doc.id))
             .map(doc => ({ id: doc.id, name: str(doc.data.name) ?? '' })),
@@ -688,7 +709,8 @@ const TARGET_NOTE =
   'weakest set), confirm_top (every set at the top of the range, repeat it once), increase (at the top twice: go up from ' +
   'increaseFrom; weight null means no known step, so ask the owner), missing_sets (same weight, with the missing sets ' +
   'filled in), mixed_weights (repeat as it was), no_range or no_session (no target). source "coach" is a target ' +
-  'set with set_coach_target, with its own reason: hold true means no weight and no reps. It ends when a newer session is logged.';
+  'set with set_coach_target, with its own reason: hold true means no weight and no reps. It ends when a newer session is logged. ' +
+  'basedOn gives the day only, and of several sessions on one day only the best counts.';
 const UTC_NOTE ='The window is cut on the server\'s UTC date, so it can be one day wider than the local view.';
 const OPEN_NOTE =
   'sessionOpen true marks a workout session that start_workout opened and finish_workout has not closed yet; it is absent otherwise.';
@@ -742,7 +764,8 @@ export function registerReadTools(server: McpServer, repo: ReadToolsRepo, now?: 
     {
       title: 'Recent workout logs',
       description:
-        `Workout logs of the last \`days\` days (default 14, max 90), newest first. Weights in kg. ` +
+        `Workout logs of the last \`days\` days (default 14, max 90), one per session, newest first, each with its day, ` +
+        `sessionId and kind (strength, cardio or other). Weights in kg. ` +
         `${STATUS_NOTE} isDeload marks a deload or a comeback session: a deload made in the app holds reduced weights and sets, ` +
         `one marked with set_log_deload holds the sets as lifted. coachNotes is the coach summary and ` +
         `duration the length in whole minutes that finish_workout stored for that session, when there is one. ${OPEN_NOTE} ${UTC_NOTE} ${NAMES_NOTE}`,
@@ -758,7 +781,7 @@ export function registerReadTools(server: McpServer, repo: ReadToolsRepo, now?: 
       title: 'Exercise history',
       description:
         `Sessions of one exercise in the last \`days\` days (default 120, max 365), newest first, ` +
-        `at most \`limit\` (default 10, max 30). Weights in kg. ${STATUS_NOTE} ${UTC_NOTE}`,
+        `at most \`limit\` (default 10, max 30), each with its day and sessionId. Weights in kg. ${STATUS_NOTE} ${UTC_NOTE}`,
       inputSchema: toolSchemas.get_exercise_history,
       annotations,
     },
@@ -783,12 +806,13 @@ export function registerReadTools(server: McpServer, repo: ReadToolsRepo, now?: 
     {
       title: 'Current workout',
       description:
-        `The open workout session, started with start_workout: the log of today in Europe/Berlin, or of yesterday ` +
-        `when the session runs past midnight. session is null when none is open. Each exercise is performed (with ` +
+        `The open workout session, started with start_workout: a log of today in Europe/Berlin, or of yesterday ` +
+        `when the session runs past midnight; sessionId names it. session is null when none is open. Each exercise is performed (with ` +
         `its logged sets, numbered from 1) or planned (no set logged yet). next is the id of the first planned ` +
         `exercise. elapsedMin is the whole minutes since start_workout (null when unknown). The target of an exercise is its rep range (progressiveOverload, repRange) and lastSession: the ` +
         `sets of the last session where it was lifted, not a deload, in the last 180 days; when only deload sessions exist, ` +
-        `the newest of them with isDeload true (null when none). ${TARGET_NOTE} It does not change while the sets of this session are logged. A ` +
+        `the newest of them with isDeload true (null when none). Earlier sessions of the same day count too, and ` +
+        `lastSession gives the day only. ${TARGET_NOTE} It does not change while the sets of this session are logged. A ` +
         `routine stores no set count; use the count of lastSession. Weights in kg. Log each set with log_set and ` +
         `close the session with finish_workout. ` +
         `Edit the open session with add_workout_exercise, remove_workout_exercise, replace_workout_exercise, ` +
@@ -808,7 +832,9 @@ export function registerReadTools(server: McpServer, repo: ReadToolsRepo, now?: 
         `Other left out) with nextTarget, stalledSessions (sessions in a row with no more total reps at the same weight), ` +
         `stalled (3 or more) and lastValidSession. ${TARGET_NOTE} weeks: the last \`weeks\` ISO weeks in Europe/Berlin ` +
         `(default 6, max 26), oldest first and the current one included, with sessions, deloadSessions (part of sessions) ` +
-        `and hardSets, the direct sets of 5 to 30 reps per muscle group outside deloads. deload: suggested, its reasons ` +
+        `and daysTrained (all three count days), strengthSessions and cardioSessions (performed sessions, deloads included) ` +
+        `and hardSets, the direct sets of 5 to 30 reps per muscle group outside deloads. lastValidSession gives the day only. ` +
+        `deload: suggested, its reasons ` +
         `(stalled_exercises = 3 or more stalled exercises trained in the last 42 days, weeks_without_deload = 6 or more ` +
         `weeks) and weeksSinceDeload, the full weeks since the last week with a deload or with no session. An open session ` +
         `counts with the sets logged so far; use get_current_workout during a workout. ${NAMES_NOTE}`,
@@ -823,13 +849,15 @@ export function registerReadTools(server: McpServer, repo: ReadToolsRepo, now?: 
     {
       title: 'Week status',
       description:
-        `One ISO week, Monday to Sunday in Europe/Berlin (default: the current week): each day with its session ` +
-        `and each exercise as performed, planned or skipped. Weights in kg. planned = saved as a plan, not lifted; ` +
+        `One ISO week, Monday to Sunday in Europe/Berlin (default: the current week), as compact JSON: each day with ` +
+        `sessions (every session, in order, each with sessionId and kind) and session (the first performed strength ` +
+        `one, else the first), and each exercise as performed, planned or skipped. Weights in kg. planned = saved as a plan, not lifted; ` +
         `on a day before today, planned means the exercise was not lifted. skipped = in the routine version of ` +
-        `that day, not in that day's log (a routine edit later the same day counts as that day's version; ` +
+        `that day, not in that session's log (a routine edit later the same day counts as that day's version; ` +
         `routineBasis "unknown" means no version was found and nothing is marked skipped). sessionsDone counts ` +
         `days with at least one performed exercise; sessionsRemaining is the profile's days-per-week target ` +
         `minus that (null without a target); routinesNotDone lists routines with no performed session this week. ` +
+        `daysTrained counts days; strengthSessions and cardioSessions count performed sessions, deloads included. ` +
         `scheduled is the day's schedule, written with set_schedule_day and separate from session: null when ` +
         `nothing is scheduled, else a list of items of kind "routine" (routineId, and routineName as it was when ` +
         `the day was scheduled), "activity" (a short text) or "rest". ` +

@@ -186,26 +186,29 @@ const sessionShape = (sets: PerformedSession['sets']) =>
   );
 
 /**
- * How many sessions in a row, counting back from the newest one before `beforeDate`,
+ * How many days in a row, counting back from the newest of `sessions`,
  * logged exactly the same sets (same reps and weight, in the same order). Returns 0
- * when there is no repetition, so a result of 1 never occurs: one session on its own
+ * when there is no repetition, so a result of 1 never occurs: one day on its own
  * has nothing to repeat. Only logs in `sessions` count, so the streak tops out at
  * the size of that window (the last 10 logs containing the exercise).
  *
- * `beforeDate` keeps the day being edited out of its own streak, and makes a
- * backdated log read the history as it stood on that day.
+ * `sessions` is newest first and holds only the sessions before the one being
+ * edited (`sessionsBefore`), so that one is never part of its own streak, and a
+ * backdated log reads the history as it stood then.
  */
-export function countRepeatStreak(sessions: PerformedSession[] | undefined, beforeDate: string): number {
-  if (!sessions) return 0;
-  const past = sessions.filter(s => s.date < beforeDate);
-  if (past.length === 0) return 0;
+export function countRepeatStreak(sessions: PerformedSession[] | undefined): number {
+  if (!sessions || sessions.length === 0) return 0;
 
-  const shape = sessionShape(past[0].sets);
+  const shape = sessionShape(sessions[0].sets);
   if (shape === '[]') return 0;
 
-  let streak = 1;
-  while (streak < past.length && sessionShape(past[streak].sets) === shape) streak++;
-  return streak >= 2 ? streak : 0;
+  // Days, not sessions: equal sessions of one day count once.
+  const days = new Set<string>();
+  for (const session of sessions) {
+    if (sessionShape(session.sets) !== shape) break;
+    days.add(session.date);
+  }
+  return days.size >= 2 ? days.size : 0;
 }
 
 export interface OverRepRange {

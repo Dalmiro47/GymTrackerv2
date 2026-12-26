@@ -4,6 +4,8 @@
 // Every collection read carries a limit. There is no write in this file, and the
 // `ReadDb` type has no write method to call.
 
+import { MAX_SESSION_SEQ } from '@/lib/sessionId';
+
 export type ReadSnapshot = { id: string; exists: boolean; data(): Record<string, unknown> | undefined };
 
 export type ReadQuery = {
@@ -25,8 +27,8 @@ export type RawList = { rows: RawDoc[]; truncated: boolean };
 
 export const MAX_ROUTINES = 50;
 export const MAX_EXERCISES = 300;
-/** Upper bound for one workoutLogs read (one doc per day; the widest tool window is 365 days). */
-export const MAX_LOGS = 366;
+/** Upper bound for one workoutLogs read (one doc per session; the widest tool window is 365 days). */
+export const MAX_LOGS = 366 * MAX_SESSION_SEQ;
 /** Upper bound for the logs that hold any of several exercises, over all time. Past it the caller refuses. */
 export const MAX_HISTORY_LOGS = 1000;
 /** The most values Firestore takes in one array-contains-any. */

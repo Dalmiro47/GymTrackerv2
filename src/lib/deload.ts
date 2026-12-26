@@ -24,7 +24,7 @@ export function summarizeDeloads(
   start: Date,
   today: Date
 ): DeloadSummary {
-  const deloadDays = logs.filter(l => l.isDeload === true).length;
+  const deloadDays = deloadDates(logs).length;
 
   const loggedDates = new Set(logs.map(l => l.date));
   if (loggedDates.size === 0) return { deloadDays, restWeeks: 0, total: deloadDays };
@@ -54,17 +54,33 @@ export function summarizeDeloads(
   return { deloadDays, restWeeks, total: deloadDays + restWeeks };
 }
 
-/** Distinct log dates within [weekStart, today] (inclusive). */
+/** Sessions (one log each) within [weekStart, today] (inclusive). */
 export function countSessionsInWeek(
   logs: Array<{ date: string }>,
   today: Date
 ): number {
   const weekStart = startOfWeek(today, { weekStartsOn: 1 });
-  const seen = new Set<string>();
-  for (const l of logs) {
+  return logs.filter(l => {
     const d = parseISO(l.date);
-    if (isNaN(d.getTime())) continue;
-    if (!isBefore(d, weekStart) && !isAfter(d, today)) seen.add(l.date);
-  }
-  return seen.size;
+    return !isNaN(d.getTime()) && !isBefore(d, weekStart) && !isAfter(d, today);
+  }).length;
+}
+
+/** The days with a deload session, each once, oldest first. */
+export function deloadDates(logs: Array<{ date: string; isDeload?: boolean }>): string[] {
+  const days = logs.filter(l => l.isDeload === true && l.date).map(l => l.date);
+  return Array.from(new Set(days)).sort();
+}
+
+/**
+ * The calendar marks of a set of logs, one per day (a deload session marks its
+ * day), and the day of every session, for the session counts.
+ */
+export function monthLogFlags(
+  logs: Array<{ date: string; isDeload?: boolean }>
+): { logged: string[]; deload: string[]; sessions: string[] } {
+  const deload = deloadDates(logs);
+  const sessions = logs.map(l => l.date).sort();
+  const logged = Array.from(new Set(sessions)).filter(day => !deload.includes(day));
+  return { logged, deload, sessions };
 }

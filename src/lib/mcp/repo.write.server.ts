@@ -13,6 +13,7 @@
 import type { CoachTarget, DumbbellLoad, ExerciseData, ExercisePerformanceEntry, RoutineData, WarmupTemplate } from '@/types';
 import type { RoutineVersion } from '@/types/routineHistory';
 import type { RoutineExerciseEntry } from '@/lib/routineDoc';
+import { parseSessionId, sessionDay } from '@/lib/sessionId';
 import { isSafeDocId } from './repo.server';
 import { MAX_SCHEDULE_ITEMS, type ScheduleItem } from './schedule';
 import { isRealYmd } from './week';
@@ -45,7 +46,7 @@ export const MAX_COACH_NOTES_LENGTH = 2000;
 /** The longest session `duration` a log takes, in whole minutes. */
 export const MAX_DURATION_MIN = 300;
 
-/** A new log of one day, built by `buildWorkoutLogDoc`. Only the keys named here reach the document. */
+/** A new log of one session, built by `buildWorkoutLogDoc`. Only the keys named here reach the document. */
 export type NewWorkoutLog = {
   routineId: string;
   routineName: string;
@@ -80,6 +81,7 @@ export type ExerciseFieldChange = {
 /** One routine that holds the exercise: its new exercise list and the versions to append. */
 export type RoutineCascade = { id: string; exercises: RoutineExerciseEntry[]; versions: RoutineVersion[] };
 
+/** The workout log methods take a session id (sessionId.ts): the day for its first session, then the day plus "_2" to "_5". */
 export type McpWriteRepo = {
   /** One batch: the new exercise. */
   createExercise(id: string, exercise: ExerciseData): Promise<void>;
@@ -111,10 +113,10 @@ export type McpWriteRepo = {
    */
   setScheduleDay(date: string, items: ScheduleItem[]): Promise<void>;
   /**
-   * One batch: a new log of that day, open (`sessionOpen: true`) and never a deload.
-   * The batch fails, and writes nothing, when that day already has a log.
+   * One batch: a new log of one session, open (`sessionOpen: true`) and never a deload.
+   * The batch fails, and writes nothing, when that session id is taken.
    */
-  createWorkoutLog(date: string, log: NewWorkoutLog): Promise<void>;
+  createWorkoutLog(logId: string, log: NewWorkoutLog): Promise<void>;
   /**
    * One batch: `exercises` and `exerciseIds` of an existing log, plus the merge of
    * each performance entry. Every other field of the log stays as stored. The batch
@@ -156,8 +158,9 @@ export function createWriteRepo(
   const ref = (collection: WriteCollection, id: string): WriteDocRef => {
     if (!WRITE_COLLECTIONS.includes(collection)) throw new Error('bad_collection');
     if (!isSafeDocId(id)) throw new Error('bad_id');
-    // A schedule document and a workout log are one calendar day: the id is a real YYYY-MM-DD and nothing else.
-    if ((collection === 'schedule' || collection === 'workoutLogs') && !isRealYmd(id)) throw new Error('bad_date');
+    // A schedule document is one calendar day: the id is a real YYYY-MM-DD and nothing else. A workout log is one session.
+    if (collection === 'schedule' && !isRealYmd(id)) throw new Error('bad_date');
+    if (collection === 'workoutLogs' && !parseSessionId(id)) throw new Error('bad_date');
     return db.doc(`${root}/${collection}/${id}`);
   };
 
@@ -261,16 +264,16 @@ export function createWriteRepo(
       await batch.commit();
     },
 
-    async createWorkoutLog(date, log) {
-      const target = ref('workoutLogs', date);
+    async createWorkoutLog(logId, log) {
+      const target = ref('workoutLogs', logId);
       if (!isSafeDocId(log.routineId)) throw new Error('bad_id');
       if (!Array.isArray(log.exercises) || log.exercises.length === 0 || !Array.isArray(log.exerciseIds)) throw new Error('bad_log');
       if (typeof log.startedAt !== 'number' || !Number.isFinite(log.startedAt) || log.startedAt <= 0) throw new Error('bad_start');
       const batch = db.batch();
       // The fields of an app save with no deload, plus the open marker and the start instant.
       batch.create(target, {
-        id: date,
-        date,
+        id: logId,
+        date: sessionDay(logId),
         routineId: log.routineId,
         routineName: String(log.routineName ?? ''),
         exercises: log.exercises,
