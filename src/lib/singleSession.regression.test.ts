@@ -198,6 +198,13 @@ test('regression: one session per day, the pure functions give the same output',
   assert.deepEqual(withoutAdded(capturePure()), golden.pure);
 });
 
+// The golden file holds each logged set of the read tools as an object; they answer "<reps>x<weight>" now.
+type GoldenSet = { reps: number | null; weight: number | null };
+const withStringSets = (v: unknown) =>
+  JSON.parse(JSON.stringify(v), (key, value) =>
+    key === 'sets' && Array.isArray(value) ? value.map((s: GoldenSet) => `${s.reps ?? '?'}x${s.weight ?? '?'}`) : value,
+  );
+
 test('regression: one session per day, the read tools give the same output', async () => {
   const out = withoutAdded(await captureReadTools());
   for (const log of out.get_recent_logs.logs) delete log.kind;
@@ -207,5 +214,5 @@ test('regression: one session per day, the read tools give the same output', asy
       delete day.session?.kind;
     }
   }
-  assert.deepEqual(out, golden.readTools);
+  assert.deepEqual(out, withStringSets(golden.readTools));
 });

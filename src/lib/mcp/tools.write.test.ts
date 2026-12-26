@@ -2920,6 +2920,14 @@ async function singleSessionFlow() {
 const withoutSessionFields = (value: unknown): unknown =>
   JSON.parse(JSON.stringify(value), (key, v) => (['sessionId', 'basedOnLogId', 'daysTrained', 'strengthSessions', 'cardioSessions'].includes(key) ? undefined : v));
 
+/** A golden READ answer with its logged sets as strings; write answers keep the set objects. */
+const withStringSets = (answer: Data): Data =>
+  ['session', 'week', 'logs', 'sessions'].some(key => key in answer)
+    ? JSON.parse(JSON.stringify(answer), (key, v) =>
+        key === 'sets' && Array.isArray(v) ? v.map((s: Data) => `${s.reps ?? '?'}x${s.weight ?? '?'}`) : v,
+      )
+    : answer;
+
 test('regression: one session per day, a full session gives the same answers, writes and documents', async () => {
   const flow = withoutSessionFields(await singleSessionFlow()) as { answers: Data[] };
   // New with several sessions per day: `kind` of a recent log and `sessions` of a week day.
@@ -2935,7 +2943,7 @@ test('regression: one session per day, a full session gives the same answers, wr
       delete day.session?.kind;
     }
   }
-  assert.deepEqual(flow, before);
+  assert.deepEqual(flow, { ...before, answers: before.answers.map(withStringSets) });
 });
 
 // ─── Several sessions per day ────────────────────────────────────────
@@ -3040,7 +3048,7 @@ test('sessions: the same routine twice is refused, then accepted with repeat and
   assert.equal(session.sessionId, S2);
   assert.equal(session.date, TODAY);
   const current = session.exercises.find((ex: Data) => ex.exerciseId === BENCH);
-  assert.deepEqual(current.lastSession, { date: TODAY, sets: [{ reps: 5, weight: 85 }] });
+  assert.deepEqual(current.lastSession, { date: TODAY, sets: ['5x85'] });
   assert.deepEqual(current.nextTarget.basedOn, { date: TODAY, isDeload: false });
   assert.equal(ok(await db.tools.repeat_last({ exerciseId: BENCH })).from, TODAY);
 });
