@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseHealthPayload } from './ingest';
+import { datesToRead, parseHealthEntries, parseHealthPayload, planDayWrites } from './ingest';
 
 // Fixed clock: 2026-11-15 12:30 in Berlin, so T = 2026-11-15 and T-1 = 2026-11-14.
 const NOW = new Date('2026-11-15T12:30:00+01:00');
@@ -553,4 +553,281 @@ test('vo2max and a weigh-in on the same day merge into one doc with today\'s val
       vo2maxAt: Date.parse('2026-11-15T10:21:33+01:00'),
     },
   });
+});
+
+// ─── Disabled fields ─────────────────────────────────────────────────
+
+test('disabled fields: every value sent is dropped as group_disabled, valid or not; an empty one is not reported', () => {
+  const payload = {
+    v: 1,
+    today: {
+      date: '2026-11-15',
+      steps: '558',
+      restingHr: 'abc',
+      hrvMs: '',
+      sleepMin: '0',
+      sleepStart: '2026-11-14T23:12:45+01:00',
+      sleepEnd: '2026-11-15T07:03:10+01:00',
+    },
+    weighIn: { weightKg: '81.95', bodyFatPct: '', at: '2026-11-15T08:50:13+01:00' },
+    vo2max: { value: '44.8', at: '2026-11-15T10:21:33+01:00' },
+  };
+  assert.deepEqual(parseHealthEntries(payload, NOW, field => field === 'steps'), {
+    entries: [{ source: 'today', date: '2026-11-15', fields: { steps: 558 } }],
+    dropped: [
+      { field: 'today.restingHr', reason: 'group_disabled' },
+      { field: 'today.sleepStart', reason: 'group_disabled' },
+      { field: 'today.sleepEnd', reason: 'group_disabled' },
+      { field: 'weighIn.weightKg', reason: 'group_disabled' },
+      { field: 'vo2max.value', reason: 'group_disabled' },
+    ],
+  });
+});
+
+// ─── days[] ──────────────────────────────────────────────────────────
+
+const parseDays = (days: unknown, extra: Record<string, unknown> = {}, now: Date = NOW) =>
+  parseHealthPayload({ v: 1, days, ...extra }, now);
+
+test('days[]: today and the 6 days before are accepted, the 7th day back and tomorrow are not', () => {
+  const r = parseDays([
+    { date: '2026-11-15', steps: '1' },
+    { date: '2026-11-09', steps: '7', activeKcal: '100,55', restingHr: '50', hrvMs: 40, respRate: '14.38' },
+    { date: '2026-11-08', steps: '8' },
+    { date: '2026-11-16', steps: '9' },
+  ]);
+  assert.deepEqual(r.days, {
+    '2026-11-15': { steps: 1 },
+    '2026-11-09': { steps: 7, activeKcal: 100.6, restingHr: 50, hrvMs: 40, respRate: 14.4 },
+  });
+  assert.deepEqual(r.dropped, [
+    { field: 'days[2].date', reason: 'date_out_of_window' },
+    { field: 'days[3].date', reason: 'date_out_of_window' },
+  ]);
+});
+
+test('days[]: the window counts Berlin calendar days across both clock changes', () => {
+  const inWindow = (now: string, date: string) => Object.keys(parseDays([{ date, steps: '1' }], {}, new Date(now)).days).length === 1;
+  assert.equal(inWindow('2026-04-01T00:10:00+02:00', '2026-03-26'), true);
+  assert.equal(inWindow('2026-04-01T00:10:00+02:00', '2026-03-25'), false);
+  assert.equal(inWindow('2026-10-28T23:50:00+01:00', '2026-10-22'), true);
+  assert.equal(inWindow('2026-10-28T23:50:00+01:00', '2026-10-21'), false);
+});
+
+test('days[]: 7 entries are accepted; 8 drop the whole array and keep the other blocks', () => {
+  const entries = Array.from({ length: 7 }, (_, i) => ({ date: `2026-11-${String(15 - i).padStart(2, '0')}`, steps: '5' }));
+  assert.equal(Object.keys(parseDays(entries).days).length, 7);
+  const r = parseDays([...entries, { date: '2026-11-10', steps: '5' }], { today: { date: '2026-11-15', steps: '9' } });
+  assert.deepEqual(r, {
+    days: { '2026-11-15': { steps: 9 } },
+    dropped: [{ field: 'days', reason: 'too_many_entries' }],
+  });
+});
+
+test('days[]: on a repeated date today wins, then yesterday, then the first entry', () => {
+  const r = parseDays(
+    [
+      { date: '2026-11-15', steps: '3' },
+      { date: '2026-11-14', steps: '3' },
+      { date: '2026-11-12', steps: '3' },
+      { date: '2026-11-12', steps: '4', hrvMs: '40' },
+    ],
+    { yesterday: { date: '2026-11-14', steps: '2' }, today: { date: '2026-11-15', steps: '1' } },
+  );
+  assert.deepEqual(r.days, { '2026-11-15': { steps: 1 }, '2026-11-14': { steps: 2 }, '2026-11-12': { steps: 3 } });
+  assert.deepEqual(
+    r.dropped,
+    [0, 1, 3].map(i => ({ field: `days[${i}].date`, reason: 'duplicate_date' })),
+  );
+});
+
+test('days[]: other keys are ignored, a bad value drops only itself, a bad entry only that entry', () => {
+  const r = parseDays([
+    {
+      date: '2026-11-12',
+      steps: 'abc',
+      hrvMs: '40',
+      sleepMin: '400',
+      sleepStart: 'x',
+      sleepEnd: 'y',
+      weightKg: '80',
+      activitySentAt: 5,
+    },
+    'x',
+    { steps: '5' },
+  ]);
+  assert.deepEqual(r, {
+    days: { '2026-11-12': { hrvMs: 40 } },
+    dropped: [
+      { field: 'days[0].steps', reason: 'not_a_number' },
+      { field: 'days[1]', reason: 'invalid_block' },
+      { field: 'days[2].date', reason: 'invalid_date' },
+    ],
+  });
+});
+
+test('days[]: null and [] are empty; anything else that is not an array is invalid_block', () => {
+  for (const days of [null, []]) assert.deepEqual(parseDays(days), { days: {}, dropped: [] });
+  assert.deepEqual(parseDays({ date: '2026-11-12' }).dropped, [{ field: 'days', reason: 'invalid_block' }]);
+});
+
+// ─── Write plan ──────────────────────────────────────────────────────
+
+const T = NOW.getTime();
+/** An open past day: last sent at 20:00 of that day. */
+const evening = (ymd: string) => Date.parse(`${ymd}T20:00:00+01:00`);
+const PAST = '2026-11-12';
+
+type Stored = Record<string, Record<string, unknown> | undefined>;
+const plan = (payload: Record<string, unknown>, stored: Stored = {}, now: Date = NOW) =>
+  planDayWrites(parseHealthEntries({ v: 1, ...payload }, now).entries, stored, now);
+const past = (fields: Record<string, unknown>, stored?: Record<string, unknown>) =>
+  plan({ days: [{ date: PAST, ...fields }] }, { [PAST]: stored })[PAST];
+
+test('plan: today and yesterday are last write wins and stamp the groups they write', () => {
+  assert.deepEqual(plan(SHORTCUT_PAYLOAD), {
+    '2026-11-15': {
+      ...parseHealthPayload(SHORTCUT_PAYLOAD, NOW).days['2026-11-15'],
+      activitySentAt: T,
+      recoverySentAt: T,
+    },
+    '2026-11-14': {
+      ...parseHealthPayload(SHORTCUT_PAYLOAD, NOW).days['2026-11-14'],
+      activitySentAt: T,
+      recoverySentAt: T,
+    },
+  });
+  // The same through days[], also over a day that looks complete.
+  assert.deepEqual(
+    plan({ days: [{ date: '2026-11-14', steps: '5' }] }, { '2026-11-14': { steps: 9, activitySentAt: T - 1 } }),
+    { '2026-11-14': { steps: 5, activitySentAt: T } },
+  );
+});
+
+test('plan: sleep, weigh-in and VO2 max stamp nothing', () => {
+  const r = plan({
+    today: { date: '2026-11-15', sleepMin: '431' },
+    weighIn: { weightKg: '82', at: '2026-11-15T08:00:00+01:00' },
+    vo2max: { value: '44', at: '2026-11-15T08:00:00+01:00' },
+  });
+  assert.deepEqual(Object.keys(r['2026-11-15']).sort(), ['sleepMin', 'vo2max', 'vo2maxAt', 'weighInAt', 'weightKg']);
+});
+
+test('plan: late data fills a past day with no doc', () => {
+  assert.deepEqual(past({ steps: '5000', hrvMs: '40' }), { steps: 5000, activitySentAt: T, hrvMs: 40, recoverySentAt: T });
+});
+
+test('plan: a past day sent while it was open is completed once, then closed', () => {
+  const stored = { steps: 4000, activeKcal: 200, activitySentAt: evening(PAST) };
+  const update = past({ steps: '9000', activeKcal: '500' }, stored);
+  assert.deepEqual(update, { steps: 9000, activeKcal: 500, activitySentAt: T });
+  assert.equal(past({ steps: '1', activeKcal: '1' }, { ...stored, ...update }), undefined);
+});
+
+test('plan: a complete or historic past day keeps its values, an absent field is still written', () => {
+  const complete = { steps: 9000, activitySentAt: T - 1000 };
+  assert.equal(past({ steps: '1' }, complete), undefined);
+  assert.deepEqual(past({ steps: '1', activeKcal: '500' }, complete), { activeKcal: 500, activitySentAt: T });
+  // No SentAt (importer, old data), or one that is not a number: keep.
+  for (const sentAt of [undefined, null, 'x']) assert.equal(past({ steps: '1' }, { steps: 9000, activitySentAt: sentAt }), undefined);
+  assert.equal(past({ steps: '1' }, { steps: null }), undefined, 'a stored null is present');
+  // A payload that misses a stored field leaves SentAt alone.
+  assert.deepEqual(past({ activeKcal: '500' }, { steps: 9000 }), { activeKcal: 500 });
+});
+
+test('plan: a partial payload on an open past day leaves it open, so the other field can be completed', () => {
+  const stored = { steps: 4000, activeKcal: 200, activitySentAt: evening(PAST) };
+  const first = past({ steps: '9000' }, stored);
+  assert.deepEqual(first, { steps: 9000 });
+  const afterFirst = { ...stored, ...first };
+  assert.deepEqual(past({ activeKcal: '500' }, afterFirst), { activeKcal: 500 });
+  assert.deepEqual(past({ steps: '9000', activeKcal: '500' }, afterFirst), { steps: 9000, activeKcal: 500, activitySentAt: T });
+});
+
+test('plan: a dropped value does not count as carried', () => {
+  const stored = { steps: 4000, activeKcal: 200, activitySentAt: evening(PAST) };
+  assert.deepEqual(past({ steps: '9000', activeKcal: '-5' }, stored), { steps: 9000 });
+});
+
+test('plan: activity and recovery are protected apart, and a stored VO2 max does not keep recovery open', () => {
+  const stored = {
+    steps: 9000,
+    activitySentAt: T - 1000,
+    hrvMs: 30,
+    recoverySentAt: evening(PAST),
+    vo2max: 45,
+    vo2maxAt: 1,
+  };
+  assert.deepEqual(past({ steps: '1', hrvMs: '40' }, stored), { hrvMs: 40, recoverySentAt: T });
+});
+
+test('plan: the day closes at the Berlin midnight that ends it, also when the clocks change', () => {
+  const cases: Array<[date: string, midnight: string, now: string]> = [
+    ['2026-11-12', '2026-11-13T00:00:00+01:00', '2026-11-15T12:30:00+01:00'],
+    ['2026-03-28', '2026-03-29T00:00:00+01:00', '2026-04-01T12:00:00+02:00'],
+    ['2026-03-29', '2026-03-30T00:00:00+02:00', '2026-04-01T12:00:00+02:00'],
+    ['2026-10-24', '2026-10-25T00:00:00+02:00', '2026-10-28T12:00:00+01:00'],
+    ['2026-10-25', '2026-10-26T00:00:00+01:00', '2026-10-28T12:00:00+01:00'],
+  ];
+  for (const [date, midnight, nowIso] of cases) {
+    const now = new Date(nowIso);
+    const end = Date.parse(midnight);
+    const at = (activitySentAt: number) =>
+      plan({ days: [{ date, steps: '9000' }] }, { [date]: { steps: 1, activitySentAt } }, now)[date];
+    assert.deepEqual(at(end - 1), { steps: 9000, activitySentAt: now.getTime() }, date);
+    assert.equal(at(end), undefined, date);
+  }
+});
+
+test('plan: a weigh-in or VO2 max older than yesterday is fill only, each block all or nothing', () => {
+  const at = `${PAST}T08:00:00+01:00`;
+  const ms = Date.parse(at);
+  const payload = { weighIn: { weightKg: '82', bodyFatPct: '16', at }, vo2max: { value: '44', at } };
+  const weighIn = { weightKg: 82, bodyFatPct: 16, weighInAt: ms };
+  const vo2max = { vo2max: 44, vo2maxAt: ms };
+  assert.deepEqual(plan(payload), { [PAST]: { ...weighIn, ...vo2max } });
+  assert.deepEqual(plan(payload, { [PAST]: { steps: 5, bodyFatPct: 17 } }), { [PAST]: vo2max });
+  assert.deepEqual(plan(payload, { [PAST]: { vo2maxAt: 1 } }), { [PAST]: weighIn });
+  assert.deepEqual(plan(payload, { [PAST]: { weighInAt: 1, vo2max: 40 } }), {});
+});
+
+test('plan: a weigh-in of yesterday still overwrites', () => {
+  const at = '2026-11-14T08:00:00+01:00';
+  assert.deepEqual(plan({ weighIn: { weightKg: '82', at } }, { '2026-11-14': { weightKg: 90 } }), {
+    '2026-11-14': { weightKg: 82, weighInAt: Date.parse(at) },
+  });
+});
+
+test('plan: a partial post for yesterday overwrites its value but leaves the day open, so the rest is completed later', () => {
+  const date = '2026-11-14';
+  const stored = { steps: 4000, activeKcal: 200, activitySentAt: evening(date) };
+  const partial = plan({ yesterday: { date, steps: '9000' } }, { [date]: stored })[date];
+  assert.deepEqual(partial, { steps: 9000 });
+
+  const tomorrow = new Date('2026-11-16T09:00:00+01:00');
+  const late = plan({ days: [{ date, steps: '9000', activeKcal: '500' }] }, { [date]: { ...stored, ...partial } }, tomorrow);
+  assert.deepEqual(late, { [date]: { steps: 9000, activeKcal: 500, activitySentAt: tomorrow.getTime() } });
+});
+
+test('plan: yesterday stamps a group only when the post carries every stored field of it, VO2 max aside', () => {
+  const date = '2026-11-14';
+  const stored = { steps: 1, activeKcal: 1, hrvMs: 30, vo2max: 45, vo2maxAt: 1 };
+  assert.deepEqual(plan({ yesterday: { date, steps: '5', activeKcal: '-5', hrvMs: '40' } }, { [date]: stored })[date], {
+    steps: 5,
+    hrvMs: 40,
+    recoverySentAt: T,
+  });
+  assert.deepEqual(plan({ today: { date, activeKcal: '7' } }, { [date]: stored })[date], { activeKcal: 7 });
+});
+
+test('datesToRead: each day before today once', () => {
+  const { entries } = parseHealthEntries(
+    {
+      ...SHORTCUT_PAYLOAD,
+      days: [{ date: PAST, steps: '5' }],
+      vo2max: { value: '44', at: `${PAST}T08:00:00+01:00` },
+    },
+    NOW,
+  );
+  assert.deepEqual(datesToRead(entries, NOW), ['2026-11-14', PAST]);
 });

@@ -5,7 +5,8 @@
 // way the iOS Shortcut does, and runs that day through parseHealthPayload, so ranges,
 // rounding and the sleep checks are exactly the ones /api/health/ingest applies. The
 // fields only the importer writes (sleep stages, exercise minutes) have their own rules
-// here. The write is fill only: it never overwrites a field a doc already has.
+// here. The write is fill only: it never overwrites a field a doc already has. The one
+// exception is the explicit correction mode (--correct, at the end of this file).
 // No Firebase and no fs import: the script owns the file I/O.
 //
 // Rules per Berlin day D (a sample belongs to the day its start falls on):
@@ -27,7 +28,7 @@
 //   sleepMin. Unspecified sleep counts in sleepMin and in no stage.
 // - exerciseMin: the sum of the day's Watch exercise-time samples.
 import { addDays, berlinMidnightMs, berlinYmd, isRealYmd } from '../mcp/week';
-import { parseHealthPayload, type DropReason, type HealthFields } from './ingest';
+import { SENT_AT_GROUPS, parseHealthPayload, type DropReason, type HealthFields } from './ingest';
 
 // ─── Range ───────────────────────────────────────────────────────────
 
@@ -673,12 +674,12 @@ export type ImportWriteDeps = ImportBaseDeps & {
   serverTimestamp: () => unknown;
 };
 
-export type ImportRunResult =
+export type ImportRunResult<P = DayPlan> =
   | { status: 'refused'; reason: 'owner_config' | 'admin_config' | 'bad_range' | 'bad_day' }
   | {
       status: 'done' | 'stopped';
       /** One plan per day handled, in date order. */
-      plans: DayPlan[];
+      plans: P[];
       /** The day that stopped the run and the error code only (a message can hold the doc path). */
       failed?: { date: string; code: string };
     };
@@ -694,12 +695,19 @@ function errorCode(error: unknown): string {
   return typeof code === 'number' || typeof code === 'string' ? String(code) : 'unknown';
 }
 
-/** The checks both modes run before the db is opened. */
-function precheck(deps: ImportBaseDeps, range: ImportRange, days: DayDoc[]): { uid: string } | ImportRunResult {
+type Refused = Extract<ImportRunResult, { status: 'refused' }>;
+
+/** The checks every mode runs before the db is opened. */
+function precheck(
+  deps: ImportBaseDeps,
+  range: ImportRange,
+  days: DayDoc[],
+  checkRange: (from: string, to: string, todayBerlin: string) => RangeCheck = checkImportRange,
+): { uid: string } | Refused {
   const uid = readOwnerUid(deps.env);
   if (!uid) return { status: 'refused', reason: 'owner_config' };
   if (!deps.isAdminConfigured()) return { status: 'refused', reason: 'admin_config' };
-  if (!checkImportRange(range.from, range.to, berlinYmd(deps.now?.() ?? new Date())).ok) return { status: 'refused', reason: 'bad_range' };
+  if (!checkRange(range.from, range.to, berlinYmd(deps.now?.() ?? new Date())).ok) return { status: 'refused', reason: 'bad_range' };
   const valid = days.every(
     day =>
       isInRange(day.date, range) &&
@@ -710,8 +718,8 @@ function precheck(deps: ImportBaseDeps, range: ImportRange, days: DayDoc[]): { u
 }
 
 /** Runs `step` per day in date order; the first error stops the run. */
-async function eachDay(days: DayDoc[], step: (day: DayDoc) => Promise<DayPlan>): Promise<ImportRunResult> {
-  const plans: DayPlan[] = [];
+async function eachDay<P>(days: DayDoc[], step: (day: DayDoc) => Promise<P>): Promise<ImportRunResult<P>> {
+  const plans: P[] = [];
   for (const day of [...days].sort((a, b) => a.date.localeCompare(b.date))) {
     try {
       plans.push(await step(day));
@@ -750,6 +758,145 @@ export async function writeImportDays(deps: ImportWriteDeps, range: ImportRange,
       const plan = planDay(snapshot.exists ? (snapshot.data() ?? {}) : null, day);
       if (plan.outcome === 'create') tx.create(ref, { date: day.date, ...plan.fields, updatedAt: deps.serverTimestamp() });
       else if (plan.outcome === 'fill') tx.update(ref, { ...plan.fields, updatedAt: deps.serverTimestamp() });
+      return plan;
+    });
+  });
+}
+
+// ─── Correction mode (--correct) ─────────────────────────────────────
+
+/** The groups --correct may name, by their FIELD_GROUPS name. No sleep and no importer-only field. */
+export const CORRECT_GROUPS = ['steps', 'activeKcal', 'restingHr', 'hrvMs', 'respRate', 'weighIn', 'vo2max'] as const;
+export type CorrectGroup = (typeof CORRECT_GROUPS)[number];
+
+/** The longest range one correction takes. */
+export const MAX_CORRECT_DAYS = 31;
+
+/** Reads the comma list of --correct. An unknown, repeated or empty name refuses the run. */
+export function parseCorrectGroups(text: string): { ok: true; groups: CorrectGroup[] } | { ok: false; error: string } {
+  const names = text.split(',').map(name => name.trim());
+  const bad = names.filter(name => !(CORRECT_GROUPS as readonly string[]).includes(name));
+  if (bad.length > 0) {
+    return { ok: false, error: `--correct takes ${CORRECT_GROUPS.join(', ')}; not ${bad.map(name => `"${name}"`).join(', ')}` };
+  }
+  if (new Set(names).size < names.length) return { ok: false, error: '--correct names a group twice' };
+  return { ok: true, groups: names as CorrectGroup[] };
+}
+
+/** checkImportRange, plus: `to` before Berlin yesterday (the Shortcut still writes yesterday) and at most 31 days. */
+export function checkCorrectionRange(from: unknown, to: unknown, todayBerlin: string): RangeCheck {
+  const check = checkImportRange(from, to, todayBerlin);
+  if (!isRealYmd(from) || !isRealYmd(to)) return check;
+  const errors = check.ok ? [] : [...check.errors];
+  const yesterday = addDays(todayBerlin, -1);
+  if (to >= yesterday) errors.push(`with --correct, --to must be before Berlin yesterday (${yesterday})`);
+  const span = Math.round((Date.parse(to) - Date.parse(from)) / DAY_MS) + 1;
+  if (span > MAX_CORRECT_DAYS) errors.push(`with --correct, ${from} to ${to} is ${span} days; the most is ${MAX_CORRECT_DAYS}`);
+  return errors.length > 0 ? { ok: false, errors } : { ok: true, range: { from, to } };
+}
+
+export type CorrectSkipReason = 'no_doc' | 'not_in_export' | 'partly_in_export';
+
+/** What a correction does with one day. */
+export type CorrectionPlan = {
+  date: string;
+  /** Every field of each corrected group; `old` is undefined when the doc has no such field. */
+  changes: { field: string; old: unknown; value: number }[];
+  /** The SentAt stamps of the corrected activity and recovery groups, so the Shortcut keeps them. */
+  sentAt: Record<string, number>;
+  skipped: { group: CorrectGroup; reason: CorrectSkipReason }[];
+};
+
+/**
+ * Overwrites the named groups whose export value differs from the stored one, each group
+ * whole. Nothing is deleted: a group the export lacks is kept (not_in_export), and so is
+ * one where the export lacks a field the doc has (partly_in_export), because writing the
+ * rest would mix two measurements. Fields of groups not named are never written, and a
+ * day with no doc is left to the fill-only import (no_doc).
+ */
+export function planCorrection(
+  existing: Record<string, unknown> | null,
+  day: DayDoc,
+  groups: readonly CorrectGroup[],
+  nowMs: number,
+): CorrectionPlan {
+  const plan: CorrectionPlan = { date: day.date, changes: [], sentAt: {}, skipped: [] };
+  const has = (field: string) => existing !== null && Object.prototype.hasOwnProperty.call(existing, field);
+  for (const group of groups) {
+    const skip = (reason: CorrectSkipReason) => plan.skipped.push({ group, reason });
+    const fields = FIELD_GROUPS.find(g => g.name === group)!.fields;
+    const built = fields.filter(field => day.fields[field] !== undefined);
+    if (existing === null) {
+      skip('no_doc');
+    } else if (built.length === 0) {
+      skip('not_in_export');
+    } else if (built.some(field => existing[field] !== day.fields[field])) {
+      if (fields.some(field => has(field) && !built.includes(field))) {
+        skip('partly_in_export');
+        continue;
+      }
+      for (const field of built) plan.changes.push({ field, old: existing[field], value: day.fields[field] });
+      const stamp = SENT_AT_GROUPS.find(g => (g.fields as readonly string[]).includes(group));
+      if (stamp) plan.sentAt[stamp.sentAt] = nowMs;
+    }
+  }
+  return plan;
+}
+
+/** The printed lines of one day: the only importer output that holds health values. */
+export function correctionLines(plan: CorrectionPlan): string[] {
+  const show = (field: string, value: unknown) => {
+    if (value === undefined) return 'none';
+    const isTime = TIME_FIELDS.has(field) && typeof value === 'number' && Number.isFinite(new Date(value).getTime());
+    return isTime ? new Date(value).toISOString() : JSON.stringify(value);
+  };
+  return [
+    ...plan.changes.map(c => `${plan.date} ${c.field}: ${show(c.field, c.old)} -> ${show(c.field, c.value)}`),
+    ...plan.skipped.map(s => `${plan.date} ${s.group}: skipped (${s.reason})`),
+  ];
+}
+
+const nowMs = (deps: ImportBaseDeps) => (deps.now?.() ?? new Date()).getTime();
+
+/** --plan --correct: reads each day's doc with get and returns what --write --correct would do. Writes nothing. */
+export async function planCorrectionDays(
+  deps: ImportPlanDeps,
+  range: ImportRange,
+  days: DayDoc[],
+  groups: readonly CorrectGroup[],
+): Promise<ImportRunResult<CorrectionPlan>> {
+  const checked = precheck(deps, range, days, checkCorrectionRange);
+  if (!('uid' in checked)) return checked;
+  const db = deps.db();
+  return eachDay(days, async day => {
+    const snapshot = await db.doc(`users/${checked.uid}/health/${day.date}`).get();
+    return planCorrection(snapshot.exists ? (snapshot.data() ?? {}) : null, day, groups, nowMs(deps));
+  });
+}
+
+/**
+ * --write --correct: one transaction per day, in date order, that reads the doc and
+ * updates only the corrected groups, their SentAt and `updatedAt`. A day with nothing to
+ * correct gets no write. Any error stops the run; a rerun finds the days done unchanged.
+ */
+export async function writeCorrectionDays(
+  deps: ImportWriteDeps,
+  range: ImportRange,
+  days: DayDoc[],
+  groups: readonly CorrectGroup[],
+): Promise<ImportRunResult<CorrectionPlan>> {
+  const checked = precheck(deps, range, days, checkCorrectionRange);
+  if (!('uid' in checked)) return checked;
+  const db = deps.db();
+  return eachDay(days, day => {
+    const ref = db.doc(`users/${checked.uid}/health/${day.date}`);
+    return db.runTransaction(async tx => {
+      const snapshot = await tx.get(ref);
+      const plan = planCorrection(snapshot.exists ? (snapshot.data() ?? {}) : null, day, groups, nowMs(deps));
+      if (plan.changes.length > 0) {
+        const fields = Object.fromEntries(plan.changes.map(c => [c.field, c.value]));
+        tx.update(ref, { ...fields, ...plan.sentAt, updatedAt: deps.serverTimestamp() });
+      }
       return plan;
     });
   });
