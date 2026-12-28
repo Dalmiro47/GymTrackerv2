@@ -1,11 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import type { Workout } from './workouts';
 import {
   buildDay,
   checkDayFiles,
   checkGolden,
   checkImportRange,
   compareExerciseMin,
+  dayFileText,
   exportDayOf,
   finishSleepStages,
   indexByBerlinDay,
@@ -1222,4 +1224,98 @@ test('correct: an error stops the run with the days done so far and only the cod
   assert.equal(result.status, 'stopped');
   assert.deepEqual(result.status === 'stopped' && result.failed, { date: '2026-03-05', code: '14' });
   assert.deepEqual(result.status === 'stopped' && result.plans.map(p => p.date), ['2026-03-02']);
+});
+
+// ─── Workouts ────────────────────────────────────────────────────────
+
+const WORKOUT_RANGE: ImportRange = { from: '2026-12-28', to: '2026-12-29' };
+const workoutAt = (iso: string): Workout => ({ type: 'walking', startAt: ms(iso), endAt: ms(iso) + 600_000, durationSec: 600 });
+const WORKOUTS = [workoutAt('2026-12-28T10:00:00+01:00')];
+const WORKOUT_NOW = () => new Date('2026-12-30T10:00:00Z');
+
+test('workouts: a day file may hold a valid list beside the numbers, or alone', () => {
+  const next = [workoutAt('2026-12-29T10:00:00+01:00')];
+  const files = [
+    dayFile('2026-12-28', { date: '2026-12-28', steps: 10, workouts: WORKOUTS }),
+    dayFile('2026-12-29', { date: '2026-12-29', workouts: next }),
+  ];
+  assert.deepEqual(checkDayFiles(files, 2, WORKOUT_RANGE), {
+    ok: true,
+    days: [
+      { date: '2026-12-28', fields: { steps: 10 }, workouts: WORKOUTS },
+      { date: '2026-12-29', fields: {}, workouts: next },
+    ],
+  });
+});
+
+test('workouts: a day file with an invalid list, or one before the first day, refuses with the reason and no value', () => {
+  const errorsOf = (date: string, workouts: unknown, range: ImportRange) => {
+    const result = checkDayFiles([dayFile(date, { date, workouts })], 1, range);
+    return result.ok ? [] : result.errors;
+  };
+  assert.deepEqual(errorsOf('2026-12-28', [{ ...WORKOUTS[0], durationSec: 0 }], WORKOUT_RANGE), ['2026-12-28.json: workouts: bad_duration']);
+  assert.deepEqual(errorsOf('2026-12-28', [], WORKOUT_RANGE), ['2026-12-28.json: workouts: empty_list']);
+  assert.deepEqual(errorsOf('2026-12-27', [workoutAt('2026-12-27T10:00:00+01:00')], { from: '2026-12-27', to: '2026-12-27' }), [
+    '2026-12-27.json: workouts: before_first_day',
+  ]);
+});
+
+test('workouts: planDay creates, fills, or leaves a stored list alone; number fields plan as before', () => {
+  const day: DayDoc = { date: '2026-12-28', fields: { steps: 10 }, workouts: WORKOUTS };
+  assert.deepEqual(planDay(null, day), { date: day.date, outcome: 'create', fields: { steps: 10 }, workouts: WORKOUTS, skipped: [] });
+  assert.deepEqual(planDay({ steps: 7 }, day), { date: day.date, outcome: 'fill', fields: {}, workouts: WORKOUTS, skipped: [] });
+  for (const stored of [[], null, [workoutAt('2026-12-28T18:00:00+01:00')]]) {
+    assert.deepEqual(planDay({ steps: 7, workouts: stored }, day), { date: day.date, outcome: 'unchanged', fields: {}, skipped: [] });
+  }
+  assert.equal(planDay(null, { date: day.date, fields: {}, workouts: WORKOUTS }).outcome, 'create');
+  assert.deepEqual(planDay({ workouts: WORKOUTS }, { date: day.date, fields: { steps: 10 } }).fields, { steps: 10 });
+});
+
+test('workouts: write creates and fills the list; plan gives the same and writes nothing', async () => {
+  const next = [workoutAt('2026-12-29T10:00:00+01:00')];
+  const days: DayDoc[] = [
+    { date: '2026-12-28', fields: { steps: 10 }, workouts: WORKOUTS },
+    { date: '2026-12-29', fields: {}, workouts: next },
+  ];
+  const stored = { '2026-12-28': { date: '2026-12-28', steps: 7 } };
+  const fake = fakeStore(stored);
+  const written = await writeImportDays(writeDeps(fake, { now: WORKOUT_NOW }), WORKOUT_RANGE, days);
+  assert.deepEqual(fake.writes, [
+    { op: 'update', path: 'users/owner-1/health/2026-12-28', data: { workouts: WORKOUTS, updatedAt: STAMP } },
+    { op: 'create', path: 'users/owner-1/health/2026-12-29', data: { date: '2026-12-29', workouts: next, updatedAt: STAMP } },
+  ]);
+  const planned = fakeStore(stored);
+  assert.deepEqual(await planImportDays(planDeps(planned, { now: WORKOUT_NOW }), WORKOUT_RANGE, days), written);
+  assert.equal(planned.writes.length + planned.forbidden(), 0);
+});
+
+test('workouts: write and plan refuse an invalid or too early list before the db is opened', async () => {
+  const cases: [ImportRange, DayDoc][] = [
+    [WORKOUT_RANGE, { date: '2026-12-28', fields: {}, workouts: [{ ...WORKOUTS[0], durationSec: 0 }] }],
+    [{ from: '2026-12-27', to: '2026-12-27' }, { date: '2026-12-27', fields: {}, workouts: [workoutAt('2026-12-27T10:00:00+01:00')] }],
+  ];
+  for (const [range, day] of cases) {
+    const fake = fakeStore();
+    assert.deepEqual(await writeImportDays(writeDeps(fake, { now: WORKOUT_NOW }), range, [day]), { status: 'refused', reason: 'bad_day' });
+    assert.deepEqual(await planImportDays(planDeps(fake, { now: WORKOUT_NOW }), range, [day]), { status: 'refused', reason: 'bad_day' });
+    assert.equal(fake.opened(), 0);
+  }
+});
+
+test('workouts: --correct takes no workouts group and never touches the list', () => {
+  assert.equal(parseCorrectGroups('workouts').ok, false);
+  const day: DayDoc = { date: '2026-12-28', fields: { steps: 10 }, workouts: WORKOUTS };
+  assert.deepEqual(planCorrection({ steps: 7, workouts: [] }, day, ['steps'], 1).changes, [{ field: 'steps', old: 7, value: 10 }]);
+});
+
+test('workouts: dayFileText and checkDayFiles round-trip, and a second plan over the filled day is unchanged', () => {
+  const range = checkImportRange('2026-12-28', '2026-12-29', '2026-12-30', '2026-12-30');
+  assert.ok(range.ok);
+  assert.equal(dayFileText('2026-12-29', {}, undefined), null);
+  const text = dayFileText('2026-12-28', { steps: 10 }, WORKOUTS);
+  const check = checkDayFiles([{ name: '2026-12-28.json', text }], 1, range.range);
+  assert.ok(check.ok);
+  const first = planDay({ date: '2026-12-28', steps: 7 }, check.days[0]);
+  assert.equal(first.outcome, 'fill');
+  assert.equal(planDay({ date: '2026-12-28', steps: 7, workouts: first.workouts }, check.days[0]).outcome, 'unchanged');
 });
