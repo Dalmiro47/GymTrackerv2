@@ -27,8 +27,10 @@
 //   all four or none, only when the night has a Core, Deep or REM segment and a
 //   sleepMin. Unspecified sleep counts in sleepMin and in no stage.
 // - exerciseMin: the sum of the day's Watch exercise-time samples.
+// - workouts: a list, not a number, with its own rules and validator in workouts.ts.
 import { addDays, berlinMidnightMs, berlinYmd, isRealYmd } from '../mcp/week';
 import { SENT_AT_GROUPS, parseHealthPayload, type DropReason, type HealthFields } from './ingest';
+import { ATTR, attrsOf, checkStoredWorkouts, deviceOf, exportDateMs, type Device, type Workout } from './workouts';
 
 // ─── Range ───────────────────────────────────────────────────────────
 
@@ -92,9 +94,6 @@ const KINDS: ReadonlyMap<string, RecordKind> = new Map<string, RecordKind>([
   ['HKQuantityTypeIdentifierAppleExerciseTime', 'exerciseMin'],
 ]);
 
-/** The recording device, from the generic model in the `device` attribute. */
-export type Device = 'watch' | 'phone' | 'other';
-
 export type HealthRecord = {
   kind: RecordKind;
   startMs: number;
@@ -107,39 +106,11 @@ export type HealthRecord = {
 };
 
 const TYPE_ATTR = / type="([^"]*)"/;
-const ATTR = /([A-Za-z_][\w.-]*)="([^"]*)"/g;
-const ENTITY = /&(#x[0-9a-fA-F]+|#\d+|amp|lt|gt|quot|apos);/g;
-const NAMED_ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
-/** The export's date format: "2026-03-10 09:00:00 +0100". */
-const EXPORT_DATE = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2}) ([+-])(\d{2})(\d{2})$/;
-const MODEL = /model:([^,>]*)/;
-
-const decode = (text: string) =>
-  text.replace(ENTITY, (match, entity: string) => {
-    if (entity[0] !== '#') return NAMED_ENTITIES[entity];
-    const code = entity[1] === 'x' ? parseInt(entity.slice(2), 16) : parseInt(entity.slice(1), 10);
-    return code <= 0x10ffff ? String.fromCodePoint(code) : match;
-  });
-
-/** Epoch ms of an export date, or null when it is not one. */
-function exportDateMs(text: string | undefined): number | null {
-  const m = text === undefined ? null : EXPORT_DATE.exec(text);
-  if (!m) return null;
-  const [, y, mo, d, h, mi, s, sign, oh, om] = m;
-  if (!isRealYmd(`${y}-${mo}-${d}`) || Number(h) > 23 || Number(mi) > 59 || Number(s) > 59) return null;
-  const offsetMs = (Number(oh) * 60 + Number(om)) * 60_000 * (sign === '-' ? -1 : 1);
-  return Date.UTC(Number(y), Number(mo) - 1, Number(d), Number(h), Number(mi), Number(s)) - offsetMs;
-}
 
 /** The Berlin day of an export date (the ExportDate value), or null when it is not one. */
 export function exportDayOf(text: string): string | null {
   const ms = exportDateMs(text);
   return ms === null ? null : berlinYmd(new Date(ms));
-}
-
-function deviceOf(raw: string | undefined): Device {
-  const model = raw === undefined ? undefined : MODEL.exec(raw)?.[1].trim();
-  return model === 'Watch' ? 'watch' : model === 'iPhone' ? 'phone' : 'other';
 }
 
 /**
@@ -152,8 +123,7 @@ export function parseRecordLine(line: string): HealthRecord | 'unreadable' | nul
   if (!text.startsWith('<Record ')) return null;
   const kind = KINDS.get(TYPE_ATTR.exec(text)?.[1] ?? '');
   if (!kind) return null;
-  const attrs: Record<string, string> = {};
-  for (const [, name, value] of text.matchAll(ATTR)) attrs[name] = decode(value);
+  const attrs = attrsOf(text);
   const startMs = exportDateMs(attrs.startDate);
   const endMs = exportDateMs(attrs.endDate);
   if (startMs === null || endMs === null || attrs.value === undefined) return 'unreadable';
@@ -493,8 +463,14 @@ export function checkGolden(entries: GoldenEntry[], days: ReadonlyMap<string, Im
 const DAY_FIELDS = new Set<string>([...NUMBER_FIELDS, ...TIME_FIELDS]);
 const DAY_FILE_NAME = /^(\d{4}-\d{2}-\d{2})\.json$/;
 
-/** One reviewed day: its date and its stored fields, all finite numbers. */
-export type DayDoc = { date: string; fields: Record<string, number> };
+/** One reviewed day: its date, its stored fields, all finite numbers, and its workouts. */
+export type DayDoc = { date: string; fields: Record<string, number>; workouts?: Workout[] };
+
+/** The text of one day file, or null for a day with nothing to store. */
+export function dayFileText(date: string, fields: ImportFields, workouts: Workout[] | undefined): string | null {
+  if (Object.keys(fields).length === 0 && !workouts) return null;
+  return `${JSON.stringify({ date, ...fields, ...(workouts && { workouts }) }, null, 2)}\n`;
+}
 
 /** One entry of the reviewed folder; `text` is null for anything that is not a file. */
 export type DayFile = { name: string; text: string | null };
@@ -504,8 +480,8 @@ export type DayFilesCheck = { ok: true; days: DayDoc[] } | { ok: false; errors: 
 /**
  * Checks the reviewed dry-run folder before anything is written: exactly `expectDays`
  * entries, each named YYYY-MM-DD.json after its own `date`, inside `range`, with only
- * known fields holding finite numbers, and the stage fields all four or none, with
- * sleepMin. Errors name files and fields, never values.
+ * known fields holding finite numbers, the stage fields all four or none, with sleepMin,
+ * and a valid `workouts` list. Errors name files and fields, never values.
  */
 export function checkDayFiles(files: DayFile[], expectDays: number, range: ImportRange): DayFilesCheck {
   const errors: string[] = [];
@@ -545,9 +521,14 @@ export function checkDayFiles(files: DayFile[], expectDays: number, range: Impor
       continue;
     }
     const fields: Record<string, number> = {};
+    let workouts: Workout[] | undefined;
     for (const [key, value] of entries) {
       if (key === 'date') continue;
-      if (!DAY_FIELDS.has(key)) problem(`unknown field ${key}`);
+      if (key === 'workouts') {
+        const reason = checkStoredWorkouts(value, date);
+        if (reason) problem(`workouts: ${reason}`);
+        else workouts = value as Workout[];
+      } else if (!DAY_FIELDS.has(key)) problem(`unknown field ${key}`);
       else if (typeof value !== 'number' || !Number.isFinite(value)) problem(`${key} is not a finite number`);
       else fields[key] = value;
     }
@@ -555,7 +536,7 @@ export function checkDayFiles(files: DayFile[], expectDays: number, range: Impor
     if (stageCount > 0 && (stageCount < STAGE_FIELDS.length || fields.sleepMin === undefined)) {
       problem('the sleep stage fields must come all four, with sleepMin');
     }
-    days.push({ date, fields });
+    days.push({ date, fields, ...(workouts && { workouts }) });
   }
   return errors.length > 0 ? { ok: false, errors } : { ok: true, days };
 }
@@ -565,7 +546,8 @@ export function checkDayFiles(files: DayFile[], expectDays: number, range: Impor
 /**
  * Fields that only make sense together. A group is filled only when the doc has none of
  * its fields; a group the doc has in part is skipped whole, so one day never mixes, say,
- * a Shortcut weight with an exported weigh-in time. Every day field is in one group.
+ * a Shortcut weight with an exported weigh-in time. Every number field is in one group;
+ * `workouts` is a group of its own that planDay handles apart, because it is a list.
  */
 export const FIELD_GROUPS: readonly { name: string; fields: readonly string[] }[] = [
   { name: 'steps', fields: ['steps'] },
@@ -591,6 +573,8 @@ export type DayPlan = {
   date: string;
   outcome: 'create' | 'fill' | 'unchanged';
   fields: Record<string, number>;
+  /** The list it creates or fills; absent when it writes none. */
+  workouts?: Workout[];
   skipped: { group: string; reason: SkipReason }[];
 };
 
@@ -602,14 +586,16 @@ export type DayPlan = {
  * present is left alone silently; a group present in part is skipped and reported. The
  * window and stage groups are also skipped (sleep_mismatch) when the doc's sleepMin is not
  * a number or differs from the built sleepMin by more than 2 minutes: they would describe
- * another night than the stored sleepMin.
+ * another night than the stored sleepMin. `workouts` is written whole, only when the doc
+ * has no such key.
  */
 export function planDay(existing: Record<string, unknown> | null, day: DayDoc): DayPlan {
+  const has = (field: string) => existing !== null && Object.prototype.hasOwnProperty.call(existing, field);
+  const list = day.workouts && !has('workouts') ? { workouts: day.workouts } : {};
   if (existing === null) {
-    const create = Object.keys(day.fields).length > 0;
-    return { date: day.date, outcome: create ? 'create' : 'unchanged', fields: create ? { ...day.fields } : {}, skipped: [] };
+    const create = Object.keys(day.fields).length > 0 || day.workouts !== undefined;
+    return { date: day.date, outcome: create ? 'create' : 'unchanged', fields: { ...day.fields }, ...list, skipped: [] };
   }
-  const has = (field: string) => Object.prototype.hasOwnProperty.call(existing, field);
   const fields: Record<string, number> = {};
   const skipped: DayPlan['skipped'] = [];
   for (const group of FIELD_GROUPS) {
@@ -629,7 +615,8 @@ export function planDay(existing: Record<string, unknown> | null, day: DayDoc): 
     }
     for (const field of built) fields[field] = day.fields[field];
   }
-  return { date: day.date, outcome: Object.keys(fields).length > 0 ? 'fill' : 'unchanged', fields, skipped };
+  const fill = Object.keys(fields).length > 0 || list.workouts !== undefined;
+  return { date: day.date, outcome: fill ? 'fill' : 'unchanged', fields, ...list, skipped };
 }
 
 // ─── Plan and write ──────────────────────────────────────────────────
@@ -712,6 +699,7 @@ function precheck(
   const valid = days.every(
     day =>
       isInRange(day.date, range) &&
+      (day.workouts === undefined || checkStoredWorkouts(day.workouts, day.date) === null) &&
       Object.entries(day.fields).every(([key, value]) => DAY_FIELDS.has(key) && Number.isFinite(value)),
   );
   if (!valid) return { status: 'refused', reason: 'bad_day' };
@@ -757,8 +745,9 @@ export async function writeImportDays(deps: ImportWriteDeps, range: ImportRange,
     return db.runTransaction(async tx => {
       const snapshot = await tx.get(ref);
       const plan = planDay(snapshot.exists ? (snapshot.data() ?? {}) : null, day);
-      if (plan.outcome === 'create') tx.create(ref, { date: day.date, ...plan.fields, updatedAt: deps.serverTimestamp() });
-      else if (plan.outcome === 'fill') tx.update(ref, { ...plan.fields, updatedAt: deps.serverTimestamp() });
+      const data = { ...plan.fields, ...(plan.workouts && { workouts: plan.workouts }), updatedAt: deps.serverTimestamp() };
+      if (plan.outcome === 'create') tx.create(ref, { date: day.date, ...data });
+      else if (plan.outcome === 'fill') tx.update(ref, data);
       return plan;
     });
   });

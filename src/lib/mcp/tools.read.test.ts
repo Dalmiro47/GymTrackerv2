@@ -1226,6 +1226,50 @@ test('get_health: a missing or non-numeric new field is left out', async () => {
   ]);
 });
 
+// A made-up workout, as the importer stores it.
+const storedWorkout = (startIso: string, over: Record<string, unknown> = {}): Record<string, unknown> => ({
+  type: 'walking', indoor: true, startAt: Date.parse(startIso), endAt: Date.parse(startIso) + 600_000, durationSec: 600,
+  distanceM: 800, activeKcal: 40, totalKcal: 52, avgHr: 105, maxHr: 126, hrBands: { '114': 100, '115': 200 },
+  zones: [{ max: 100, sec: 240 }, { min: 100, max: 110, sec: 180 }, { min: 110, max: 120, sec: 120 }, { min: 120, max: 130, sec: 60 }, { min: 130, sec: 0 }],
+  ...over,
+});
+
+test('get_health: workouts come with Berlin ISO times and hrBandsPct; a malformed one is left out', async () => {
+  const good = storedWorkout('2026-03-10T09:00:00Z');
+  const { hrBands: _bands, ...noBands } = storedWorkout('2026-03-13T09:00:00Z');
+  const { tools } = fakeRepo({
+    health: [
+      healthDay('2026-03-10', { steps: 10, workouts: [good, storedWorkout('2026-03-10T12:00:00Z', { durationSec: '600' }), null] }),
+      healthDay('2026-03-11', { steps: 20, workouts: 'none' }),
+      healthDay('2026-03-12', { steps: 30 }),
+      healthDay('2026-03-13', { workouts: [noBands] }),
+    ],
+  });
+  const out = body(await tools.get_health({ from: '2026-03-10', to: '2026-03-13' }));
+  const shown = { ...good, startAt: '2026-03-10T10:00:00+01:00', endAt: '2026-03-10T10:10:00+01:00', hrBandsPct: 50 };
+  assert.deepEqual(out.days.slice(0, 3), [
+    { date: '2026-03-10', steps: 10, workouts: [shown] },
+    { date: '2026-03-11', steps: 20 },
+    { date: '2026-03-12', steps: 30 },
+  ]);
+  assert.equal(out.days[3].workouts[0].hrBandsPct, 0);
+  assert.equal('hrBands' in out.days[3].workouts[0], false);
+  assert.equal('hrBandsOmitted' in out, false);
+});
+
+test('get_health: a range of 31 days keeps hrBands; 32 days leaves them out and says so', async () => {
+  const seed = { health: [healthDay('2026-03-10', { workouts: [storedWorkout('2026-03-10T09:00:00Z')] })] };
+  const short = body(await fakeRepo(seed).tools.get_health({ from: '2026-02-14', to: '2026-03-16' }));
+  assert.deepEqual(short.days[0].workouts[0].hrBands, { '114': 100, '115': 200 });
+  assert.equal('hrBandsOmitted' in short, false);
+
+  const long = body(await fakeRepo(seed).tools.get_health({ from: '2026-02-13', to: '2026-03-16' }));
+  const [workout] = long.days[0].workouts;
+  assert.equal(long.hrBandsOmitted, true);
+  assert.equal('hrBands' in workout, false);
+  assert.deepEqual([workout.hrBandsPct, workout.avgHr, workout.zones.length], [50, 105, 5]);
+});
+
 test('get_current_workout: with only deload sessions, lastSession is the newest one with isDeload true', async () => {
   const { tools } = fakeRepo({ logs: [openSession('2026-03-16'), history[0], history[1]], library: sessionLibrary });
   const [, second] = body(await tools.get_current_workout({})).session.exercises;

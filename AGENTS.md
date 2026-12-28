@@ -54,7 +54,7 @@ Next.js 15 App Router; Firebase is the sole backend, with no custom API server f
 - Progression engine (pure; MCP tools only, the app's cues stay in `repGoal.ts` and `progression.ts`): `src/lib/nextTarget.ts`
 - Health ingest (iOS Shortcut posts Apple Health and scale values; Admin SDK, one transaction per request: days and status; the values are read by the MCP tool `get_health`, no app UI yet): `src/app/api/health/ingest/route.ts`, `src/lib/health/` (`ingest.ts` pure parsing, field ranges, rounding and the write plan that protects past days; `handler.ts` auth, limits, transaction, both routes); tests beside each module. The payload contract is in `README.md`
 - Health sync config (what the Shortcut should send now): `src/app/api/health/config/route.ts`, `src/lib/health/config.ts` (pure, shared with the client: groups, defaults, `due`, `days`, status), card for the admin uid on `/settings/profile`: `src/components/health/HealthSyncCard.tsx`, `src/services/healthSyncService.ts`
-- Health importer (run by hand every few weeks, Apple Health export to `health` days for `--from`..`--to`, fill only: creates a missing day, fills only the field groups a day lacks, never overwrites; adds the sleep stages and `exerciseMin`; uid from `MCP_OWNER_UID`; the explicit `--correct` mode is the only one that overwrites): `scripts/health-backfill/run.mts`, `src/lib/health/backfill.ts` (pure; tests beside it)
+- Health importer (run by hand every few weeks, Apple Health export to `health` days for `--from`..`--to`, fill only: creates a missing day, fills only the field groups a day lacks, never overwrites; adds the sleep stages and `exerciseMin`; uid from `MCP_OWNER_UID`; the explicit `--correct` mode is the only one that overwrites): `scripts/health-backfill/run.mts`, `src/lib/health/backfill.ts` (pure; tests beside it), `src/lib/health/workouts.ts` (pure: Watch workouts from `WORKOUTS_FROM` on, their reader, bands and validator, which `get_health` shares)
 - Daily quota: `src/lib/usageQuota.ts`, `src/lib/limits.ts`, `src/lib/firebaseAdmin.ts`
 - Language state (`LanguageProvider`, `gt-lang` mirror, `<html lang>`; set from `UserNav`, or `LanguageToggle` on `/login`): `src/contexts/LanguageContext.tsx`
 - Dictionaries: `src/i18n/en.ts` (source of truth), `src/i18n/es.ts`; display helpers and `detectLanguage()`: `src/i18n/index.ts`
@@ -78,7 +78,7 @@ users/{userId}/
   performanceEntries/{exerciseId} # PRs & last performance
   routineHistory/{routineId_epochMs} # Routine change snapshots (flat; outlives deleted routines)
   schedule/{YYYY-MM-DD}   # Scheduled items of a day; only the MCP writes it today (no app UI yet)
-  health/{YYYY-MM-DD}     # Apple Health + scale values of a Berlin day; /api/health/ingest writes it (plus the health importer)
+  health/{YYYY-MM-DD}     # Apple Health + scale values of a Berlin day; /api/health/ingest writes it (plus the health importer, alone for `workouts`)
   healthSync/config       # Remote sync config; the settings card writes it, missing or invalid fields mean the defaults
   healthSync/status       # Last success and drops per group, last error; /api/health/ingest writes it, never health values
   stats/usage             # Daily AI quota: client read-only, Admin SDK writes
@@ -98,6 +98,8 @@ feedback/{docId}          # Top-level: anyone signed in may create, only the adm
 - **valid session**: a session of an exercise that the progression engine counts: performed, not a deload, at least one set with reps, not before `progressionSince`. Only the best one of a day counts.
 - **schedule**: what the owner intends to do on a day (`users/{uid}/schedule/{date}`: routine, activity or rest items). Never call it a plan: "planned" is a log status (saved, not lifted).
 - **SentAt**: `activitySentAt` / `recoverySentAt` on a `health` day: server time of the last send that carried every stored field of the group. Before the Berlin midnight that ends the day = the day is **open** (its values are partial and may be overwritten); later or absent = protected.
+- **workout** (health): an Apple Watch workout in `workouts` on a `health` day. Never a session: when both record the same activity, the app session is the main one.
+- **zones / hrBands**: on a workout, Apple's own heart rate zone totals (the source for time in zone) / seconds per whole bpm from the samples (custom ranges only; an estimate, usually low).
 - **coach modes**: `ChatMode`: `log-day`, `routine-review`, `dashboard`, `exercise-library`.
 - **nav title**: `NavItem.title` is a translation key, not display text.
 

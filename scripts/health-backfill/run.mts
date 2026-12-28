@@ -11,6 +11,8 @@
 //    /api/health/ingest, plus the sleep stage and exercise-minute rules), and writes what
 //    it would store. No Firestore.
 //      npm run health:import -- --export <export.xml> --out <folder> --from <day> --to <day> [--golden <golden.json>]
+//    Workouts: every Watch workout of the export is checked, and the report counts them;
+//    the day files hold only those from WORKOUTS_FROM (src/lib/health/workouts.ts) on.
 //    --out     a new or empty folder. Gets days/YYYY-MM-DD.json (one file per day with
 //              data) and report.txt. A folder that already holds them is refused.
 //    --golden  optional JSON array of { date, field, expected, tolerance }. A number
@@ -53,6 +55,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import type {
   BuiltDay, CorrectGroup, CorrectionPlan, DayDoc, HealthRecord, ImportRange, ImportRunResult, RangeCheck,
 } from '../../src/lib/health/backfill';
+import type { HeartRateSample } from '../../src/lib/health/workouts';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 // The repo has no "type": "module", so tsx loads the .ts modules as CommonJS, whose
@@ -70,6 +73,7 @@ const {
   checkImportRange,
   compareExerciseMin,
   correctionLines,
+  dayFileText,
   exportDayOf,
   indexByBerlinDay,
   isInRange,
@@ -83,6 +87,8 @@ const {
   writeCorrectionDays,
   writeImportDays,
 } = await load<typeof import('../../src/lib/health/backfill')>('src/lib/health/backfill.ts');
+const { WORKOUTS_FROM, buildWorkoutDays, createWorkoutReader, parseHeartRateLine } =
+  await load<typeof import('../../src/lib/health/workouts')>('src/lib/health/workouts.ts');
 const { addDays, berlinMidnightMs, berlinYmd } = await load<typeof import('../../src/lib/mcp/week')>('src/lib/mcp/week.ts');
 
 const HOUR_MS = 3_600_000;
@@ -197,7 +203,7 @@ function printPlans(result: Extract<ImportRunResult, { plans: unknown }>, wouldP
   for (const plan of result.plans) {
     counts[plan.outcome]++;
     for (const s of plan.skipped) skippedBy.set(s.reason, (skippedBy.get(s.reason) ?? 0) + 1);
-    const names = Object.keys(plan.fields).join(', ');
+    const names = [...Object.keys(plan.fields), ...(plan.workouts ? ['workouts'] : [])].join(', ');
     const what =
       plan.outcome === 'create' ? `${wouldPrefix}created: ${names}` : plan.outcome === 'fill' ? `${wouldPrefix}filled: ${names}` : 'unchanged';
     const skipped = plan.skipped.map(s => `${s.group} (${s.reason})`).join(', ');
@@ -334,9 +340,15 @@ let inCorrelation = false;
 let insideCorrelation = 0;
 /** Apple's daily exercise minutes by day, to check exerciseMin. */
 const summaries = new Map<string, number>();
+const workoutReader = createWorkoutReader();
+/** Every Watch heart rate sample of the export: every workout is checked, whatever its day. */
+const heartRate: HeartRateSample[] = [];
+let unreadableHeartRate = 0;
 const lines = createInterface({ input: createReadStream(exportPath, { encoding: 'utf8' }), crlfDelay: Infinity });
 for await (const raw of lines) {
   const text = raw.trimStart();
+  // A record inside a Workout is also exported at the top level: the reader takes it.
+  if (workoutReader.push(text)) continue;
   if (text.startsWith('<ExportDate')) exportDate = /value="([^"]*)"/.exec(text)?.[1] ?? exportDate;
   if (text.startsWith('<ActivitySummary ')) {
     const summary = parseActivitySummaryLine(text);
@@ -347,6 +359,12 @@ for await (const raw of lines) {
   if (text.startsWith('<Correlation')) inCorrelation = !text.trimEnd().endsWith('/>');
   else if (text.startsWith('</Correlation')) inCorrelation = false;
   if (!text.startsWith('<Record ')) continue;
+  const beat = inCorrelation ? null : parseHeartRateLine(text);
+  if (beat !== null) {
+    if (beat === 'unreadable') unreadableHeartRate++;
+    else heartRate.push(beat);
+    continue;
+  }
   const record = parseRecordLine(text);
   if (record === null) continue;
   if (inCorrelation) {
@@ -360,17 +378,24 @@ for await (const raw of lines) {
   if (record.startMs >= windowStart && record.startMs < windowEnd) records.push(record);
 }
 
+workoutReader.finish();
+const { days: workoutDays, stats: workoutStats } = buildWorkoutDays(workoutReader.workouts, heartRate);
+
 const index = indexByBerlinDay(records);
 const built = new Map<string, BuiltDay>(allDates.map(date => [date, buildDay(index, date)]));
 const rangeDays = datesInRange.map(date => built.get(date)!);
 
 mkdirSync(daysDir, { recursive: true });
 let filesWritten = 0;
+let workoutsWritten = 0;
 for (const day of rangeDays) {
   if (!isInRange(day.date, range)) fail(`refused to write ${day.date}: outside ${range.from}..${range.to}`);
-  if (Object.keys(day.fields).length === 0) continue;
-  writeFileSync(path.join(daysDir, `${day.date}.json`), `${JSON.stringify({ date: day.date, ...day.fields }, null, 2)}\n`);
+  const workouts = workoutDays.get(day.date);
+  const text = dayFileText(day.date, day.fields, workouts);
+  if (text === null) continue;
+  writeFileSync(path.join(daysDir, `${day.date}.json`), text);
   filesWritten++;
+  workoutsWritten += workouts?.length ?? 0;
 }
 
 const out: string[] = [];
@@ -413,7 +438,23 @@ out.push(
     `exerciseMin without a summary ${summaryCheck.noSummary} (a summary day with no Watch sample counts as 0)`,
 );
 out.push('');
-const empty = rangeDays.filter(d => Object.keys(d.fields).length === 0).map(d => d.date);
+const countsText = (counts: Record<string, number>) =>
+  Object.entries(counts).sort().map(([name, n]) => `${name} ${n}`).join(', ') || 'none';
+const droppedWorkoutDays = workoutStats.droppedDays.filter(d => isInRange(d.date, range));
+const workoutLines = [
+  `Watch workouts read (whole export): ${workoutStats.read}, unreadable ${workoutReader.unreadable()}, not from the Watch (never counted) ${workoutStats.notWatch}`,
+  `  valid ${workoutStats.valid}, invalid by reason: ${countsText(workoutStats.invalid)}`,
+  `  by type: ${countsText(workoutStats.byType)}`,
+  `  with condensed heart rate (a record over 30 s): ${workoutStats.condensed}; unreadable heart rate lines: ${unreadableHeartRate}`,
+  `  with zones: ${workoutStats.withZones}; no time in any zone (stored without zones): ${workoutStats.noZoneTime}`,
+  `  bands against Apple's zones, within 2%: match ${workoutStats.zoneMatch.match}, differ ${workoutStats.zoneMatch.differ}; ` +
+    `condensed: match ${workoutStats.condensedZoneMatch.match}, differ ${workoutStats.condensedZoneMatch.differ}`,
+  `  written to day files (from ${WORKOUTS_FROM} on): ${workoutsWritten}`,
+  `  days in the range left without their workouts: ${droppedWorkoutDays.map(d => `${d.date} (${d.reason})`).join(', ') || 'none'}`,
+];
+out.push(...workoutLines);
+out.push('');
+const empty = rangeDays.filter(d => Object.keys(d.fields).length === 0 && !workoutDays.has(d.date)).map(d => d.date);
 out.push(`Days with no data: ${empty.length}${empty.length ? `: ${empty.join(', ')}` : ''}`);
 out.push('');
 const dropped = rangeDays.flatMap(d => d.dropped.map(x => `  ${d.date} ${x.field}: ${x.reason}`));
@@ -447,5 +488,6 @@ console.log(
   `health-backfill: sleep stage days ${stageDays}, exerciseMin days ${exerciseDays}; ActivitySummary match ` +
     `${summaryCheck.match}, differ ${summaryCheck.differ}, no summary ${summaryCheck.noSummary}; dropped by reason: ${droppedByText}`,
 );
+for (const text of workoutLines) console.log(`health-backfill: ${text.trim()}`);
 if (goldenPath !== undefined) console.log(`health-backfill: golden ${golden.length - goldenFailed} PASS, ${goldenFailed} FAIL`);
 if (goldenFailed > 0) process.exitCode = 1;

@@ -7,6 +7,7 @@ import type { McpServer } from '@modelcontextprotocol/server';
 import { toCoachProfile } from '@/lib/ai/context-builders';
 import { MUSCLE_GROUPS_LIST } from '@/lib/constants';
 import { displayExerciseName } from '@/lib/exerciseDisplay';
+import { WORKOUTS_FROM, checkWorkout, hrBandsPct, type Workout } from '@/lib/health/workouts';
 import { DEFAULT_LANGUAGE, isLanguage, type Language } from '@/i18n';
 import { exerciseSessions, planProgress, readCoachTarget } from '@/lib/nextTarget';
 import { parseRepRange } from '@/lib/repGoal';
@@ -29,6 +30,8 @@ const STALL_FRESH_DAYS = 42;
 
 /** get_health with no `from`: this many days, ending on `to`. */
 const DEFAULT_HEALTH_DAYS = 30;
+/** get_health leaves hrBands out over a longer range than this, to keep the answer small. */
+const MAX_HR_BANDS_DAYS = 31;
 
 /** What the read tools read: the base repo plus two single-purpose reads the write tools also use. */
 export type ReadToolsRepo = McpRepo & Pick<McpWriteReads, 'getExercise' | 'listRoutineHistory'>;
@@ -195,6 +198,19 @@ function berlinIso(ms: number): string {
   // "GMT+01:00"; a zero offset prints as plain "GMT".
   const offset = pick('timeZoneName').replace('GMT', '') || '+00:00';
   return `${pick('year')}-${pick('month')}-${pick('day')}T${pick('hour')}:${pick('minute')}:${pick('second')}${offset}`;
+}
+
+/** The valid workouts of a health day, as get_health returns them; a malformed one is left out. */
+function healthWorkouts(stored: unknown, ymd: string, withBands: boolean) {
+  return (Array.isArray(stored) ? stored : [])
+    .filter((w): w is Workout => checkWorkout(w, ymd) === null)
+    .map(({ hrBands, ...workout }) => ({
+      ...workout,
+      startAt: berlinIso(workout.startAt),
+      endAt: berlinIso(workout.endAt),
+      ...(withBands && hrBands ? { hrBands } : {}),
+      hrBandsPct: hrBandsPct({ ...workout, hrBands }),
+    }));
 }
 
 /** Calendar days from `from` to `to`, both included. */
@@ -664,11 +680,12 @@ export function createReadTools(repo: ReadToolsRepo, now: () => Date = () => new
           return errorResult(`${start} to ${end} is ${span} days; the most is ${MAX_HEALTH_DAYS}.`);
         }
 
+        const hrBandsOmitted = span > MAX_HR_BANDS_DAYS;
         // One doc per day, so the span is the bound.
         const list = await repo.getHealthBetween(start, end, span);
         const days = list.rows
           .map(doc => {
-            const day: Record<string, string | number> = { date: logDate(doc) };
+            const day: Record<string, unknown> = { date: logDate(doc) };
             for (const field of HEALTH_FIELDS) {
               const value = num(doc.data[field]);
               if (value !== null) day[field] = value;
@@ -677,6 +694,8 @@ export function createReadTools(repo: ReadToolsRepo, now: () => Date = () => new
               const ms = num(doc.data[field]);
               if (ms !== null) day[field] = berlinIso(ms);
             }
+            const workouts = healthWorkouts(doc.data.workouts, logDate(doc), !hrBandsOmitted);
+            if (workouts.length > 0) day.workouts = workouts;
             return day;
           })
           .sort((a, b) => String(a.date).localeCompare(String(b.date)));
@@ -687,6 +706,7 @@ export function createReadTools(repo: ReadToolsRepo, now: () => Date = () => new
           timeZone: WEEK_TIME_ZONE,
           returned: days.length,
           truncated: list.truncated,
+          ...(hrBandsOmitted ? { hrBandsOmitted } : {}),
           days,
         });
       }),
@@ -889,7 +909,20 @@ export function registerReadTools(server: McpServer, repo: ReadToolsRepo, now?: 
         `sleepRemMin are the minutes of each sleep stage in the same night as sleepMin (Unspecified sleep is in no ` +
         `stage, so they can add up to less than sleepMin); sleepAwakeMin is the minutes awake between the first and ` +
         `the last asleep segment of that night. exerciseMin is the Apple Watch exercise minutes of the day. These ` +
-        `five come from a periodic Apple Health import, not the daily send, so the most recent days may lack them.`,
+        `five come from a periodic Apple Health import, not the daily send, so the most recent days may lack them. ` +
+        `workouts are the Apple Watch workouts that start on that day, by start: type, indoor (missing = unknown), ` +
+        `startAt and endAt (Europe/Berlin with offset), durationSec (pauses excluded), distanceM, activeKcal, totalKcal ` +
+        `(active + basal), avgHr, maxHr, zones, hrBands and hrBandsPct. zones are Apple's own five heart rate zones, ` +
+        `lowest first: sec is the seconds from min up to but not including max, with the limits in force that day, so ` +
+        `compare the limits before comparing workouts over time; missing zones mean no data. hrBands holds the seconds at each whole bpm, for a ` +
+        `custom range such as 115 to 120; a custom range is an estimate that is usually low, and zones are the reference; hrBandsPct is the percent ` +
+        `of durationSec it covers. A range over ${MAX_HR_BANDS_DAYS} days leaves hrBands out and sets hrBandsOmitted. ` +
+        `Workout kcal and minutes are already inside activeKcal: never add them again. exerciseMin is a different ` +
+        `measure from workout minutes. workouts come from the same periodic import, from ${WORKOUTS_FROM} on, so recent ` +
+        `days can lack them. A workout and a session of the app can be the same one: they are when the session has a ` +
+        `performed Cardio exercise and a start time and the two times overlap. With no start time it is only probable, ` +
+        `when that day has one cardio session and one indoor workout; else ask the user. The app session is the main ` +
+        `one and the workout is extra detail, never a second session.`,
       inputSchema: toolSchemas.get_health,
       annotations,
     },
