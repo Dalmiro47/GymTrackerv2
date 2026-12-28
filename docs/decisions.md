@@ -4,10 +4,16 @@ Newest first. Dates carry only the precision that was recorded. Rules live in AG
 
 `REVIEW.md`, cited below, is the 2026-06-11 code review, removed from the tree and kept in git history (added in commit `aadc5dc`).
 
+## 2026-12-28: The importer stores workouts from the Watch's first day, 2026-02-13
+
+- **Decision:** `WORKOUTS_FROM` moves from 2026-12-28 to 2026-02-13, the first day of the Watch data (2026-11-16 entry). The guard stays: a list before that day is refused. The stored shape, the validator and fill only are unchanged.
+- **Why:** a baseline of time in Apple's heart rate zones, to compare with the VO2 max trend.
+- **Known limits:** Apple condensed the heart rate of part of the older workouts. They are stored as they are: `zones` are complete, `hrBands` undercount, so a custom range is low there, and `hrBandsPct` shows it.
+
 ## 2026-12-28: The importer stores Apple Watch workouts, with Apple's zones and 1-bpm bands
 
 - **Decision, storage:** the importer writes a `workouts` list on `users/{uid}/health/{YYYY-MM-DD}`, on the Berlin day of the workout's start. It is its own fill-only group with a strict validator (`src/lib/health/workouts.ts`); the number fields and their checks are unchanged. This replaces "Rejected: workouts" in the 2026-11-18 entry. Watch workouts only, at most 10 a day, any Apple type (without its prefix). One invalid workout drops the list of its day, because fill only would keep an incomplete list for good. No GPS route, no heart rate series, no session in `workoutLogs`; `--correct` does not take the group.
-- **Decision, first day:** `WORKOUTS_FROM` is 2026-12-28. The dry run checks every Watch workout of the export and reports counts; the day files, verify, plan and write refuse a list before that day.
+- **Decision, first day:** `WORKOUTS_FROM` is 2026-12-28. The dry run checks every Watch workout of the export and reports counts; the day files, verify, plan and write refuse a list before that day. Moved to 2026-02-13, see the entry above.
 - **Decision, heart rate:** `zones` holds Apple's own five zone totals with the limits in force that day, and is the main source for time in zone. Five zones that add up to 0 seconds mean no data, not zero minutes: the key is left out, and the validator refuses such a list. `hrBands` holds the seconds per whole bpm (25 to 250, a reading rounded down) for custom ranges such as 115 to 120. A sample counts until the next one, at most 30 s, pauses excluded; a record that spans more than 30 s enters no band.
 - **Decision, reading:** `get_health` returns the valid workouts with Berlin ISO times and `hrBandsPct` (bands over duration). A range over 31 days leaves `hrBands` out and sets `hrBandsOmitted`. Its description holds the rule that matches a workout with an app cardio session, which is the main one.
 - **Why:** Apple condenses heart rate into records of several minutes with one average: 46 of 155 workouts have one, 3 of the 4 newest among them. The bands undercount there while Apple's totals are complete, and those are the zones the owner sees on the iPhone. The limits changed 4 times in the export, so each workout keeps its own. With a 30 s cap the bands gave Apple's zones almost exactly in the last 90 days (median 0.01% of the time misplaced; 1.74% at 15 s, 2.80% at 60 s).

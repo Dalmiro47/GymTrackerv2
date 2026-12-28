@@ -420,14 +420,14 @@ test('validator: the list of a day is not empty, holds at most 10, in order, wit
 
 const daysOf = (blocks: string[][], hr: HeartRateSample[] = []) => buildWorkoutDays(read(blocks.flat()).workouts, hr);
 
-test('days: the first day is 2026-12-28; an earlier workout is checked and counted, never in a day', () => {
-  assert.equal(WORKOUTS_FROM, '2026-12-28');
+test('days: the first day is 2026-02-13; an earlier workout is checked and counted, never in a day', () => {
+  assert.equal(WORKOUTS_FROM, '2026-02-13');
   const { days, stats } = daysOf([
-    block({ start: '2026-12-27 10:00:00 +0100', end: '2026-12-27 10:10:00 +0100' }),
-    block({ start: '2026-12-27 10:30:00 +0100', end: '2026-12-27 10:40:00 +0100', zones: ZONES.slice(1) }),
-    block(),
+    block({ start: '2026-02-12 10:00:00 +0100', end: '2026-02-12 10:10:00 +0100' }),
+    block({ start: '2026-02-12 10:30:00 +0100', end: '2026-02-12 10:40:00 +0100', zones: ZONES.slice(1) }),
+    block({ start: '2026-02-13 10:00:00 +0100', end: '2026-02-13 10:10:00 +0100' }),
   ]);
-  assert.deepEqual([...days.keys()], ['2026-12-28']);
+  assert.deepEqual([...days.keys()], ['2026-02-13']);
   assert.deepEqual([stats.read, stats.valid, stats.invalid], [3, 2, { zones_count: 1 }]);
 });
 
