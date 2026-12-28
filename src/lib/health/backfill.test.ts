@@ -1255,8 +1255,8 @@ test('workouts: a day file with an invalid list, or one before the first day, re
   };
   assert.deepEqual(errorsOf('2026-12-28', [{ ...WORKOUTS[0], durationSec: 0 }], WORKOUT_RANGE), ['2026-12-28.json: workouts: bad_duration']);
   assert.deepEqual(errorsOf('2026-12-28', [], WORKOUT_RANGE), ['2026-12-28.json: workouts: empty_list']);
-  assert.deepEqual(errorsOf('2026-12-27', [workoutAt('2026-12-27T10:00:00+01:00')], { from: '2026-12-27', to: '2026-12-27' }), [
-    '2026-12-27.json: workouts: before_first_day',
+  assert.deepEqual(errorsOf('2026-02-12', [workoutAt('2026-02-12T10:00:00+01:00')], { from: '2026-02-12', to: '2026-02-12' }), [
+    '2026-02-12.json: workouts: before_first_day',
   ]);
 });
 
@@ -1292,7 +1292,7 @@ test('workouts: write creates and fills the list; plan gives the same and writes
 test('workouts: write and plan refuse an invalid or too early list before the db is opened', async () => {
   const cases: [ImportRange, DayDoc][] = [
     [WORKOUT_RANGE, { date: '2026-12-28', fields: {}, workouts: [{ ...WORKOUTS[0], durationSec: 0 }] }],
-    [{ from: '2026-12-27', to: '2026-12-27' }, { date: '2026-12-27', fields: {}, workouts: [workoutAt('2026-12-27T10:00:00+01:00')] }],
+    [{ from: '2026-02-12', to: '2026-02-12' }, { date: '2026-02-12', fields: {}, workouts: [workoutAt('2026-02-12T10:00:00+01:00')] }],
   ];
   for (const [range, day] of cases) {
     const fake = fakeStore();

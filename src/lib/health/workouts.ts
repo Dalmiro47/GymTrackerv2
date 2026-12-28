@@ -19,7 +19,7 @@
 import { berlinYmd, isRealYmd } from '../mcp/week';
 
 /** The first Berlin day whose workouts are stored. Earlier ones are only checked and counted. */
-export const WORKOUTS_FROM = '2026-12-28';
+export const WORKOUTS_FROM = '2026-02-13';
 export const MAX_WORKOUTS_PER_DAY = 10;
 /** The longest a heart rate sample counts, and the longest span of a record that enters a band. */
 const SAMPLE_CAP_MS = 30_000;
