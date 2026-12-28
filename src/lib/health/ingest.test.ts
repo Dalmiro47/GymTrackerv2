@@ -407,9 +407,32 @@ test('sleep: a window over 16 hours is dropped, 16 hours exactly is kept', () =>
   assert.deepEqual(sleep('2026-11-14T18:00:00+01:00', '2026-11-15T10:00:00+01:00').dropped, []);
 });
 
-test('sleep: a start at 05:59 on the day is kept, 06:00 is dropped', () => {
-  assert.deepEqual(sleep('2026-11-15T05:59:00+01:00', '2026-11-15T09:00:00+01:00').dropped, []);
-  const late = sleep('2026-11-15T06:00:00+01:00', '2026-11-15T09:00:00+01:00');
+test('sleep: a short sleep that starts at 06:30 stores sleepMin and both times', () => {
+  const r = parseHealthPayload(
+    {
+      v: 1,
+      today: {
+        date: '2026-11-15',
+        sleepMin: '112',
+        sleepStart: '2026-11-15T06:30:00+01:00',
+        sleepEnd: '2026-11-15T08:35:00+01:00',
+      },
+    },
+    NOW,
+  );
+  assert.deepEqual(r.dropped, []);
+  assert.deepEqual(r.days, {
+    '2026-11-15': {
+      sleepMin: 112,
+      sleepStartAt: Date.parse('2026-11-15T06:30:00+01:00'),
+      sleepEndAt: Date.parse('2026-11-15T08:35:00+01:00'),
+    },
+  });
+});
+
+test('sleep: a start at 11:59 on the day is kept, 12:00 is dropped', () => {
+  assert.deepEqual(sleep('2026-11-15T11:59:00+01:00', '2026-11-15T12:30:00+01:00').dropped, []);
+  const late = sleep('2026-11-15T12:00:00+01:00', '2026-11-15T12:30:00+01:00');
   assert.deepEqual(late.days, {});
   assert.deepEqual(late.dropped, BOTH('bad_sleep_window'));
 });
@@ -437,8 +460,8 @@ test('sleep: the Berlin bounds hold on the days the clocks change', () => {
     parseHealthPayload({ v: 1, today: { date: '2026-03-29', sleepStart: s, sleepEnd: e } }, spring).dropped;
   assert.deepEqual(springDay('2026-03-28T18:00:00+01:00', '2026-03-29T07:00:00+02:00'), []);
   assert.deepEqual(springDay('2026-03-28T17:59:00+01:00', '2026-03-29T07:00:00+02:00'), BOTH('at_out_of_window'));
-  assert.deepEqual(springDay('2026-03-29T05:59:00+02:00', '2026-03-29T08:00:00+02:00'), []);
-  assert.deepEqual(springDay('2026-03-29T06:00:00+02:00', '2026-03-29T08:00:00+02:00'), BOTH('bad_sleep_window'));
+  assert.deepEqual(springDay('2026-03-29T11:59:00+02:00', '2026-03-29T12:30:00+02:00'), []);
+  assert.deepEqual(springDay('2026-03-29T12:00:00+02:00', '2026-03-29T12:30:00+02:00'), BOTH('bad_sleep_window'));
   assert.deepEqual(springDay('2026-03-29T01:00:00+01:00', '2026-03-29T12:59:00+02:00'), []);
 
   // 2026-10-25: clocks go from 03:00 +02:00 back to 02:00 +01:00.
@@ -447,8 +470,8 @@ test('sleep: the Berlin bounds hold on the days the clocks change', () => {
     parseHealthPayload({ v: 1, today: { date: '2026-10-25', sleepStart: s, sleepEnd: e } }, autumn).dropped;
   assert.deepEqual(autumnDay('2026-10-24T18:00:00+02:00', '2026-10-25T07:00:00+01:00'), []);
   assert.deepEqual(autumnDay('2026-10-24T17:59:00+02:00', '2026-10-25T07:00:00+01:00'), BOTH('at_out_of_window'));
-  assert.deepEqual(autumnDay('2026-10-25T05:59:00+01:00', '2026-10-25T08:00:00+01:00'), []);
-  assert.deepEqual(autumnDay('2026-10-25T06:00:00+01:00', '2026-10-25T08:00:00+01:00'), BOTH('bad_sleep_window'));
+  assert.deepEqual(autumnDay('2026-10-25T11:59:00+01:00', '2026-10-25T12:30:00+01:00'), []);
+  assert.deepEqual(autumnDay('2026-10-25T12:00:00+01:00', '2026-10-25T12:30:00+01:00'), BOTH('bad_sleep_window'));
   assert.deepEqual(autumnDay('2026-10-25T01:00:00+02:00', '2026-10-25T13:59:00+01:00'), []);
   assert.deepEqual(autumnDay('2026-10-25T01:00:00+02:00', '2026-10-25T14:00:00+01:00'), BOTH('bad_sleep_window'));
 });

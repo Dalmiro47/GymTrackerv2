@@ -147,13 +147,14 @@ function readInstant(raw: unknown): InstantResult {
 /**
  * Berlin clock bounds of the sleep window of day `ymd`. Clocks change only between
  * 02:00 and 03:00, so each bound is counted back from a midnight with no change between:
- * 18:00 of the previous day from midnight of `ymd`, 06:00 and 14:00 from the next midnight.
+ * 18:00 of the previous day from midnight of `ymd`, 12:00 and 14:00 from the next midnight.
+ * 12:00 is the cutoff up to which sleepMin counts segments.
  */
 function sleepBounds(ymd: string) {
   const nextMidnight = berlinMidnightMs(addDays(ymd, 1));
   return {
     earliestStart: berlinMidnightMs(ymd) - 6 * HOUR_MS,
-    startBefore: nextMidnight - 18 * HOUR_MS,
+    startBefore: nextMidnight - 12 * HOUR_MS,
     endBefore: nextMidnight - 10 * HOUR_MS,
   };
 }
