@@ -805,29 +805,56 @@ test('plan: a group whose built fields are all present is neither filled nor rep
   assert.deepEqual(plan, { date: '2026-03-10', outcome: 'unchanged', fields: {}, skipped: [] });
 });
 
-test('plan: sleep_mismatch skips only the stage group when the stored sleepMin differs by more than 2', () => {
-  const plan = planDay({ sleepMin: 407, steps: 1 }, BUILT);
-  assert.deepEqual(plan.skipped, [{ group: 'sleepStages', reason: 'sleep_mismatch' }]);
-  assert.equal(plan.outcome, 'fill');
-  assert.deepEqual(Object.keys(plan.fields).sort(), ['exerciseMin', 'sleepEndAt', 'sleepStartAt', 'weighInAt', 'weightKg']);
+const SLEEP_MISMATCH = [
+  { group: 'sleepWindow', reason: 'sleep_mismatch' },
+  { group: 'sleepStages', reason: 'sleep_mismatch' },
+];
+
+test('plan: sleep_mismatch skips the window and the stages when the stored sleepMin differs by more than 2; other groups fill', () => {
+  for (const stored of [407, 413]) {
+    const plan = planDay({ sleepMin: stored, steps: 1 }, BUILT);
+    assert.deepEqual(plan.skipped, SLEEP_MISMATCH);
+    assert.equal(plan.outcome, 'fill');
+    assert.deepEqual(Object.keys(plan.fields).sort(), ['exerciseMin', 'weighInAt', 'weightKg']);
+  }
 });
 
-test('plan: a stored sleepMin within 2 minutes fills the stages; no stored sleepMin fills sleepMin and the stages', () => {
+test('plan: a built day with no sleepMin is a sleep_mismatch for the window and the stages when the doc has one', () => {
+  const { sleepMin: _sleepMin, ...fields } = BUILT.fields;
+  const plan = planDay({ sleepMin: 410 }, { date: BUILT.date, fields });
+  assert.deepEqual(plan.skipped, SLEEP_MISMATCH);
+  assert.deepEqual(Object.keys(plan.fields).sort(), ['exerciseMin', 'steps', 'weighInAt', 'weightKg']);
+});
+
+test('plan: on a sleepMin mismatch a stored window stays silent and a partly stored one stays partly_present', () => {
+  const stages = { group: 'sleepStages', reason: 'sleep_mismatch' };
+  assert.deepEqual(planDay({ sleepMin: 300, sleepStartAt: 5, sleepEndAt: 6 }, BUILT).skipped, [stages]);
+  assert.deepEqual(planDay({ sleepMin: 300, sleepStartAt: 5 }, BUILT).skipped, [{ group: 'sleepWindow', reason: 'partly_present' }, stages]);
+});
+
+test('plan: a stored sleepMin within 2 minutes fills the window and the stages; no stored sleepMin fills all three groups', () => {
   for (const stored of [408, 412]) {
     const plan = planDay({ sleepMin: stored }, BUILT);
     assert.deepEqual(plan.skipped, []);
     assert.equal(plan.fields.sleepDeepMin, 60);
+    assert.equal(plan.fields.sleepStartAt, 1);
+    assert.equal(plan.fields.sleepEndAt, 2);
     assert.equal(plan.fields.sleepMin, undefined);
   }
   const plan = planDay({ steps: 1 }, BUILT);
+  assert.deepEqual(plan.skipped, []);
   assert.equal(plan.fields.sleepMin, 410);
+  assert.equal(plan.fields.sleepStartAt, 1);
   assert.equal(plan.fields.sleepCoreMin, 280);
 });
 
 test('plan: a stored sleepMin that is not a number is a sleep_mismatch', () => {
-  const plan = planDay({ sleepMin: 'x' }, BUILT);
-  assert.deepEqual(plan.skipped, [{ group: 'sleepStages', reason: 'sleep_mismatch' }]);
-  assert.equal(plan.fields.sleepCoreMin, undefined);
+  for (const stored of ['x', null, NaN]) {
+    const plan = planDay({ sleepMin: stored }, BUILT);
+    assert.deepEqual(plan.skipped, SLEEP_MISMATCH);
+    assert.equal(plan.fields.sleepStartAt, undefined);
+    assert.equal(plan.fields.sleepCoreMin, undefined);
+  }
 });
 
 test('plan: a doc that has every built field is unchanged', () => {
