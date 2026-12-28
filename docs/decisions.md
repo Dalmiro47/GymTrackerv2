@@ -4,6 +4,13 @@ Newest first. Dates carry only the precision that was recorded. Rules live in AG
 
 `REVIEW.md`, cited below, is the 2026-06-11 code review, removed from the tree and kept in git history (added in commit `aadc5dc`).
 
+## 2026-12-28: The importer's sleep_mismatch check also guards the sleep window
+
+- **Decision:** `planDay` skips `sleepStartAt`+`sleepEndAt` as `sleep_mismatch` under the condition that already guarded the stage group: the doc has a `sleepMin` that is not a number or differs from the built one by more than 2 minutes, or the built day has none. This replaces "only that group is skipped" in the 2026-11-18 entry. A doc with no `sleepMin`, a missing doc and a window already stored behave as before.
+- **Why:** a window from the export next to a `sleepMin` that measured other segments describes two different nights in one doc, and fill only would keep it for good.
+- **Rejected:** fixed dates in the code (they fix one import, not the next); an exclude option (the owner would have to spot each bad day by hand); edited day files (the write would no longer match the export).
+- **Known limits:** when the stored and the built `sleepMin` miss the same segments they agree, so the check does not see it.
+
 ## 2026-12-26: Health sync config, late days and verified corrections
 
 - **Decision, config:** the Shortcut asks `GET /api/health/config` what to send. The config is `users/{uid}/healthSync/config`, edited in a card on `/settings/profile` that only the admin uid sees; a missing doc or an invalid field means the default (2 days, 180 minutes, all groups on). `due` and `days` are computed per group from `healthSync/status`, which the ingest writes: last success and drops per group, last error code and time, never a health value. Fields of a group that is off are dropped as `group_disabled`. A config that cannot be read is a 500, not the defaults, so a group that is off is never written.

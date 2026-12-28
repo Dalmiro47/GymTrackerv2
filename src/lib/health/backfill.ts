@@ -581,7 +581,7 @@ export const FIELD_GROUPS: readonly { name: string; fields: readonly string[] }[
   { name: 'exerciseMin', fields: ['exerciseMin'] },
 ];
 
-/** A stored sleepMin further than this from the built one skips the stage group. */
+/** A stored sleepMin further than this from the built one skips the window and stage groups. */
 const SLEEP_MATCH_MIN = 2;
 
 export type SkipReason = 'partly_present' | 'sleep_mismatch';
@@ -600,8 +600,9 @@ export type DayPlan = {
  * the group's fields; a key counts as present whatever its value (also null or a
  * string), and a present key is never written. A group whose built fields are all
  * present is left alone silently; a group present in part is skipped and reported. The
- * stage group is also skipped (sleep_mismatch) when the doc's sleepMin is not a number
- * or differs from the built sleepMin by more than 2 minutes.
+ * window and stage groups are also skipped (sleep_mismatch) when the doc's sleepMin is not
+ * a number or differs from the built sleepMin by more than 2 minutes: they would describe
+ * another night than the stored sleepMin.
  */
 export function planDay(existing: Record<string, unknown> | null, day: DayDoc): DayPlan {
   if (existing === null) {
@@ -618,7 +619,7 @@ export function planDay(existing: Record<string, unknown> | null, day: DayDoc): 
       skipped.push({ group: group.name, reason: 'partly_present' });
       continue;
     }
-    if (group.name === 'sleepStages' && has('sleepMin')) {
+    if ((group.name === 'sleepWindow' || group.name === 'sleepStages') && has('sleepMin')) {
       const stored = existing.sleepMin;
       const mine = day.fields.sleepMin;
       if (typeof stored !== 'number' || !Number.isFinite(stored) || mine === undefined || Math.abs(stored - mine) > SLEEP_MATCH_MIN) {
