@@ -367,6 +367,42 @@ test('sleep: the window runs through the ingest checks (over 16 hours drops both
   ]);
 });
 
+/** A day whose only sleep starts after 06:00. */
+const LATE_SLEEP = [line('sleep', '2026-03-10 06:40:00 +0100', asleep('Core'), { end: '2026-03-10 08:30:00 +0100' })];
+
+test('sleep: a day whose only sleep starts after 06:00 gets sleepMin and both times', () => {
+  const day = dayOf(LATE_SLEEP, '2026-03-10');
+  assert.deepEqual(day.dropped, []);
+  assert.equal(day.fields.sleepMin, 110);
+  assert.equal(day.fields.sleepStartAt, ms('2026-03-10T06:40:00+01:00'));
+  assert.equal(day.fields.sleepEndAt, ms('2026-03-10T08:30:00+01:00'));
+});
+
+test('sleep: a night and a late-morning sleep over 16 hours apart end to end drop both times, sleepMin stays', () => {
+  const day = dayOf(
+    [
+      line('sleep', '2026-03-09 19:00:00 +0100', asleep('Core'), { end: '2026-03-10 02:00:00 +0100' }),
+      line('sleep', '2026-03-10 09:30:00 +0100', asleep('Core'), { end: '2026-03-10 11:30:00 +0100' }),
+    ],
+    '2026-03-10',
+  );
+  assert.equal(day.fields.sleepMin, 9 * 60);
+  assert.equal(day.fields.sleepStartAt, undefined);
+  assert.equal(day.fields.sleepEndAt, undefined);
+  assert.deepEqual(day.dropped, [
+    { field: 'today.sleepStart', reason: 'bad_sleep_window' },
+    { field: 'today.sleepEnd', reason: 'bad_sleep_window' },
+  ]);
+});
+
+test('plan: a doc with a matching sleepMin and no window gets the late window', () => {
+  const { date, fields } = dayOf(LATE_SLEEP, '2026-03-10');
+  const plan = planDay({ sleepMin: 110 }, { date, fields: fields as DayDoc['fields'] });
+  assert.equal(plan.fields.sleepStartAt, ms('2026-03-10T06:40:00+01:00'));
+  assert.equal(plan.fields.sleepEndAt, ms('2026-03-10T08:30:00+01:00'));
+  assert.equal(plan.fields.sleepMin, undefined);
+});
+
 test('sleep: the Berlin bounds hold on the day the clocks go forward (23 h)', () => {
   const lines = [
     line('sleep', '2026-03-28 17:59:00 +0100', asleep('Core'), { end: '2026-03-28 18:10:00 +0100' }),

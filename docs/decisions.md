@@ -4,6 +4,13 @@ Newest first. Dates carry only the precision that was recorded. Rules live in AG
 
 `REVIEW.md`, cited below, is the 2026-06-11 code review, removed from the tree and kept in git history (added in commit `aadc5dc`).
 
+## 2026-12-28: The sleep window may start until before 12:00
+
+- **Decision:** `/api/health/ingest` accepts a sleep window that starts before 12:00 Berlin on D, counted back from midnight of D+1 so it holds on the days the clocks change. This replaces the 06:00 start bound of the 2026-11-16 entry and its known limit about very late nights. The other bounds and the drop reasons are unchanged. The importer follows, because `buildDay` runs `parseHealthPayload`.
+- **Why:** `sleepMin` already counts segments that start before 12:00, in the importer and in the Shortcut, so the minutes and the window now follow one cutoff. A very late sleep kept its `sleepMin` and lost its window.
+- **Rejected:** no start bound at all; a special case for short sleeps.
+- **Known limits:** a mid-morning nap that is the only sleep of the day is stored with its window.
+
 ## 2026-12-28: The importer's sleep_mismatch check also guards the sleep window
 
 - **Decision:** `planDay` skips `sleepStartAt`+`sleepEndAt` as `sleep_mismatch` under the condition that already guarded the stage group: the doc has a `sleepMin` that is not a number or differs from the built one by more than 2 minutes, or the built day has none. This replaces "only that group is skipped" in the 2026-11-18 entry. A doc with no `sleepMin`, a missing doc and a window already stored behave as before.
