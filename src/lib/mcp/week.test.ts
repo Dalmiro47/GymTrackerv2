@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { addDays, berlinMidnightMs, berlinYmd, isRealYmd, isoWeekOf, weekRange } from './week';
+import { addDays, berlinMidnightMs, berlinTimeMs, berlinYmd, isRealYmd, isoWeekOf, weekRange } from './week';
 
 const weekAt = (iso: string) => isoWeekOf(berlinYmd(new Date(iso)));
 
@@ -99,4 +99,24 @@ test('berlinMidnightMs: the instant falls on that Berlin day, and one millisecon
     assert.equal(berlinYmd(new Date(ms)), day);
     assert.equal(berlinYmd(new Date(ms - 1)), addDays(day, -1));
   }
+});
+
+test('berlinTimeMs: a wall-clock time in Berlin, in winter and in summer time', () => {
+  assert.equal(berlinTimeMs('2027-01-15', '18:05'), Date.parse('2027-01-15T17:05:00Z'));
+  assert.equal(berlinTimeMs('2026-07-06', '18:05'), Date.parse('2026-07-06T16:05:00Z'));
+  for (const day of ['2027-01-15', '2026-07-06', '2026-03-29', '2026-10-25']) {
+    assert.equal(berlinTimeMs(day, '00:00'), berlinMidnightMs(day));
+  }
+  assert.equal(berlinTimeMs('2026-07-06', '23:59'), Date.parse('2026-07-06T21:59:00Z'));
+});
+
+test('berlinTimeMs: the days the clocks change', () => {
+  // Forward: 02:00 to 02:59 does not exist.
+  assert.equal(berlinTimeMs('2026-03-29', '01:59'), Date.parse('2026-03-29T00:59:00Z'));
+  assert.equal(berlinTimeMs('2026-03-29', '02:00'), null);
+  assert.equal(berlinTimeMs('2026-03-29', '02:59'), null);
+  assert.equal(berlinTimeMs('2026-03-29', '03:00'), Date.parse('2026-03-29T01:00:00Z'));
+  // Back: 02:00 to 02:59 exists twice, and the first one counts.
+  assert.equal(berlinTimeMs('2026-10-25', '02:30'), Date.parse('2026-10-25T00:30:00Z'));
+  assert.equal(berlinTimeMs('2026-10-25', '03:00'), Date.parse('2026-10-25T02:00:00Z'));
 });

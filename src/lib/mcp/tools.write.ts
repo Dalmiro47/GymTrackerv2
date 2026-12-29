@@ -1,8 +1,8 @@
 // server-only: src/lib/mcp/tools.write.ts
 // The write tools of the MCP endpoint: they add exercises and routines, edit the
 // exercise list of a routine, edit a few fields of an exercise, set the
-// schedule of a day, run and edit a live workout session, mark a stored log as a
-// deload, and set the coach's target of an exercise. No tool takes a uid, and none
+// schedule of a day, run and edit a live workout session, store a workout
+// that is already done, mark a stored log as a deload, and set the coach's target of an exercise. No tool takes a uid, and none
 // removes a document. Every check runs before the batch is opened, so a refused call
 // writes nothing. Documents come only from the builders the app uses (routineDoc,
 // exerciseDoc, routineHistoryPlan), so the app and the MCP store the same shape.
@@ -52,7 +52,7 @@ import {
   scheduleWindow,
   type ScheduleItem,
 } from './schedule';
-import { WEEK_TIME_ZONE, addDays, berlinMidnightMs, berlinYmd, isRealYmd } from './week';
+import { WEEK_TIME_ZONE, addDays, berlinMidnightMs, berlinTimeMs, berlinYmd, isRealYmd } from './week';
 
 // ─── Limits (MCP only; the app has no upper bounds) ──────────────────
 
@@ -79,6 +79,8 @@ export const PREFILL_WINDOW_DAYS = 180;
 /** A computed session duration above this is not trusted: the session was probably left open. */
 export const SUSPECT_DURATION_MIN = 180;
 const MINUTE_MS = 60_000;
+/** How far back log_past_workout takes a workout. */
+export const PAST_WORKOUT_DAYS = 90;
 
 // ─── Input schemas ───────────────────────────────────────────────────
 
@@ -207,6 +209,53 @@ export const writeToolSchemas = {
       .max(MAX_DURATION_MIN)
       .optional()
       .describe('How long the session took, in whole minutes, 1 to 300; omit to use the time since start_workout'),
+  }),
+  log_past_workout: z.strictObject({
+    date: z
+      .string()
+      .refine(isRealYmd, { message: 'must be a calendar day like 2026-11-16' })
+      .describe(`The day of the workout, "YYYY-MM-DD", from ${PAST_WORKOUT_DAYS} days ago to today (Europe/Berlin)`),
+    exercises: z
+      .array(
+        z.strictObject({
+          exerciseId: docId.describe('Exercise id from list_exercises'),
+          sets: z
+            .array(
+              z.strictObject({
+                weight: z
+                  .number()
+                  .min(0)
+                  .max(MAX_WEIGHT_KG)
+                  .multipleOf(WEIGHT_STEP_KG)
+                  .describe('Weight in kg, 0 to 999 in steps of 0.5; 0 for a bodyweight or cardio set'),
+                reps: z.number().int().min(1).max(MAX_REPS).describe('Repetitions done, 1 to 99'),
+              }),
+            )
+            .min(1)
+            .max(MAX_SETS_PER_EXERCISE)
+            .describe('The sets done, in order'),
+        }),
+      )
+      .min(1)
+      .max(MAX_LOG_EXERCISES)
+      .describe('Only the exercises that were done, in order, each once'),
+    durationMin: z.number().int().min(1).max(MAX_DURATION_MIN).describe('How long the workout took, in whole minutes, 1 to 300'),
+    coachNotes: z
+      .string()
+      .trim()
+      .min(1)
+      .max(MAX_COACH_NOTES_LENGTH)
+      .describe('The coach summary of the session for next time, 1 to 2000 characters'),
+    routineId: docId.optional().describe('Routine id from list_routines, when the workout followed one; omit otherwise'),
+    startTime: z
+      .string()
+      .regex(/^([01]\d|2[0-3]):[0-5]\d$/, { message: 'must be a time like 18:05' })
+      .optional()
+      .describe('The real start on that day, "HH:MM" (Europe/Berlin); omit when the user did not say it, never guess it'),
+    repeat: z
+      .boolean()
+      .optional()
+      .describe('true stores it although that day has a session with the same exercise or routine; only after the user said it is a different session'),
   }),
   // The session edit tools are strict too: a key they do not take is refused, not dropped.
   add_workout_exercise: z.strictObject({
@@ -339,6 +388,8 @@ export type WriteErrorCode =
   | 'session_open'
   | 'log_exists'
   | 'routine_done_today'
+  | 'possible_duplicate'
+  | 'bad_start_time'
   | 'ambiguous_session'
   | 'no_scheduled_routine'
   | 'ambiguous_schedule'
@@ -399,6 +450,7 @@ const isNotFound = (error: unknown): boolean => {
 
 const REREAD_ROUTINE = 'Read the routine or the exercise again before any retry.';
 const REREAD_SESSION = 'Call get_current_workout before any retry.';
+const REREAD_LOGS = 'Call get_recent_logs before any retry.';
 
 /**
  * Runs the one batch of a tool. A batch is atomic: a failed commit writes nothing.
@@ -1065,6 +1117,118 @@ export function createWriteTools({ repo, writes, now = () => new Date(), maxSess
         await commit('finish_workout', () => writes.finishWorkoutLog(session.id, notes, minutes), REREAD_SESSION);
         const performed = session.exercises.filter(ex => ex.performed !== false).length;
         return { ok: true, date: session.date, sessionId: session.id, performed, planned: session.exercises.length - performed, duration: minutes, coachNotes: notes };
+      }),
+
+    log_past_workout: ({ date, exercises: done, durationMin, coachNotes, routineId, startTime, repeat }: Args<'log_past_workout'>) =>
+      run('log_past_workout', async () => {
+        const nowMs = now().getTime();
+        const today = berlinYmd(new Date(nowMs));
+        const from = addDays(today, -PAST_WORKOUT_DAYS);
+        if (!isRealYmd(date) || date < from || date > today) {
+          refuse('out_of_window', `"${date}" is not a day from ${from} to ${today} (${WEEK_TIME_ZONE}). ${NOTHING_WRITTEN}`);
+        }
+        const ids = done.map(ex => ex.exerciseId);
+        const repeated = ids.find((id, i) => ids.indexOf(id) !== i);
+        if (repeated) {
+          refuse('duplicate_exercise', `Exercise "${repeated}" is listed more than once. ${NOTHING_WRITTEN} Give it once, with all of its sets.`);
+        }
+        const startedAt = startTime === undefined ? undefined : berlinTimeMs(date, startTime);
+        if (startedAt === null) {
+          return refuse('bad_start_time', `${startTime} does not exist on ${date}: the clocks skip it (${WEEK_TIME_ZONE}). ${NOTHING_WRITTEN}`);
+        }
+        if (startedAt !== undefined && startedAt > nowMs) {
+          refuse('bad_start_time', `${date} ${startTime} is in the future (${WEEK_TIME_ZONE}). ${NOTHING_WRITTEN}`);
+        }
+
+        const sessions = (await repo.getLogsBetween(date, date, MAX_SESSION_SEQ)).rows
+          .filter(row => parseSessionId(row.id)?.day === date)
+          .sort((a, b) => compareSessionIds(a.id, b.id));
+        const open = sessions.find(isOpenLog);
+        if (open) {
+          refuse(
+            'session_open',
+            `${date} has an open workout session: ${sessionLabel(open)}. ${NOTHING_WRITTEN} ` +
+              `finish_workout closes one of today or yesterday; no tool closes an older one, so tell the user.`,
+          );
+        }
+        const holdsOne = (row: RawDoc) =>
+          Array.isArray(row.data.exercises) &&
+          (row.data.exercises as unknown[]).some(ex => ids.includes((ex as { exerciseId?: unknown } | null)?.exerciseId as string));
+        const similar = sessions.filter(row => holdsOne(row) || (routineId !== undefined && row.data.routineId === routineId));
+        if (similar.length > 0 && repeat !== true) {
+          refuse(
+            'possible_duplicate',
+            `${date} already has a session with the same exercise or routine: ${similar.map(sessionLabel).join(', ')}. ${NOTHING_WRITTEN} ` +
+              `It may be this workout, already stored. Only when the user says it is a different session, call again with repeat true.`,
+          );
+        }
+        const sessionId =
+          nextSessionId(date, sessions.map(row => row.id), maxSessionsPerDay) ??
+          refuse(
+            'log_exists',
+            `${date} already has ${sessions.length} workout log(s) and takes no further one. ${NOTHING_WRITTEN} ` +
+              `This tool never changes an existing log; use the app for that day.`,
+          );
+
+        // Only the id and the name are stored: the exercises are the ones that were done.
+        const routineDoc = routineId === undefined ? null : await repo.getRoutine(routineId);
+        if (routineId !== undefined && !routineDoc) refuse('not_found', `No routine with id "${routineId}". ${NOTHING_WRITTEN}`);
+        const routine = routineDoc ? { id: routineDoc.id, name: str(routineDoc.data.name) ?? '' } : null;
+
+        const rows = await Promise.all(
+          done.map(async ({ exerciseId, sets }, index): Promise<LoggedExercise> => {
+            const lib = await repo.getExercise(exerciseId);
+            if (!lib) return refuse('not_found', `No exercise with id "${exerciseId}" in the library. ${NOTHING_WRITTEN}`);
+            const library = libraryOf(lib);
+            if (!library) {
+              return refuse('conflict', `The stored exercise "${exerciseId}" has no name or muscle group. ${NOTHING_WRITTEN} Fix it in the app.`);
+            }
+            const routineExercise = { id: exerciseId, name: library.name, muscleGroup: library.muscleGroup };
+            // The row of a live session, with the sets that were done in place of the copied ones.
+            return { ...plannedLogExercise({ date, index, nowMs, routineExercise, library, lastSets: sets }), performed: true };
+          }),
+        );
+        const { doc } = buildWorkoutLogDoc(sessionId, { id: sessionId, date, exercises: rows, exerciseIds: ids, notes: '' });
+        const exercises = doc.exercises as StoredLogExercise[];
+
+        // The performance entries as a live save plans them, for a session that is not stored yet.
+        const session: OpenSession = { id: sessionId, date, data: {}, exercises, recent: sessions };
+        const planned = await Promise.all(
+          exercises.map(async ex => {
+            const existing = await readEntry(ex.exerciseId);
+            const { entries, personalRecord } = await entryForSets(session, ex.exerciseId, existing, storedSetsOf(ex) as LoggedSet[]);
+            return {
+              entries,
+              out: {
+                exerciseId: ex.exerciseId,
+                name: str(ex.name) ?? '',
+                sets: numberedSets(storedSetsOf(ex)),
+                personalRecord: prOut(personalRecord),
+                newPersonalRecord: isBetterPR(personalRecord, existing?.personalRecord ?? null),
+              },
+            };
+          }),
+        );
+
+        await commit(
+          'log_past_workout',
+          () =>
+            writes.createPastWorkoutLog(
+              sessionId,
+              {
+                ...(routine ? { routine } : {}),
+                exercises,
+                exerciseIds: doc.exerciseIds as string[],
+                coachNotes: coachNotes.trim(),
+                duration: durationMin,
+                ...(startedAt !== undefined ? { startedAt } : {}),
+              },
+              planned.flatMap(p => p.entries),
+            ),
+          `The workout may be stored. ${REREAD_LOGS}`,
+          'Call get_recent_logs: another call may have stored this workout.',
+        );
+        return { ok: true, date, sessionId, routine, duration: durationMin, exercises: planned.map(p => p.out) };
       }),
 
     add_workout_exercise: ({ exerciseId, index }: Args<'add_workout_exercise'>) =>
@@ -1842,7 +2006,7 @@ export function createWriteTools({ repo, writes, now = () => new Date(), maxSess
         await commit(
           'set_log_deload',
           () => writes.setLogDeload(logId, isDeload, plans.filter(p => p.writesEntry).map(p => p.write)),
-          'Call get_recent_logs before any retry.',
+          REREAD_LOGS,
         );
         // An unmark that changes nothing in an entry does not list it.
         return { ok: true, changed: true, date, sessionId: logId, isDeload, entries: plans.filter(p => isDeload || p.writesEntry).map(p => p.out) };
@@ -1878,11 +2042,35 @@ export function registerWriteTools(server: McpServer, deps: WriteToolDeps) {
         `already has a session today (routine_done_today): ask whether they do it again, and only then pass repeat ` +
         `true. It never changes an existing log. After it, call ` +
         `get_current_workout for the targets, log_set for each set and finish_workout at the end. ` +
+        `For a workout that is already done, use log_past_workout instead. ` +
         `${CONFIRM_NOTE} ${RESULT_NOTE}`,
       inputSchema: writeToolSchemas.start_workout,
       annotations: additive,
     },
     guard(tools.start_workout),
+  );
+
+  server.registerTool(
+    'log_past_workout',
+    {
+      title: 'Log past workout',
+      description:
+        `Stores one finished workout that was already done and not logged live, of a day from ${PAST_WORKOUT_DAYS} days ago ` +
+        `to today (${WEEK_TIME_ZONE}), in one call. Use start_workout for a live one. First the user confirms the date, ` +
+        `the exercises, the sets and the duration. Send only the exercises that were done, also with a routineId. It ` +
+        `always creates a new session and never changes an existing log, and it cannot be undone through the MCP: ` +
+        `sets and exercises are corrected in the app; for a wrong date, duration, start or coach notes, the user deletes ` +
+        `the log there and it is stored again. Store several workouts one call after the other, never in parallel: ` +
+        `parallel calls can leave a wrong personal record or last performance. After a lost reply, call get_recent_logs ` +
+        `before a retry with repeat true. It is refused when that day has an open session (session_open), has ` +
+        `a session with the same exercise or routine (possible_duplicate: it may be this workout, already stored; pass ` +
+        `repeat true only after the user said it is a different session) or takes no further one (log_exists). A better ` +
+        `set raises the personal record, dated on that day; a newer last performance stays. When the /log page is open in ` +
+        `the app, reload it after this call. ${CONFIRM_NOTE} ${RESULT_NOTE}`,
+      inputSchema: writeToolSchemas.log_past_workout,
+      annotations: additive,
+    },
+    guard(tools.log_past_workout),
   );
 
   server.registerTool(

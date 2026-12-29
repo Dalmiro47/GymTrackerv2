@@ -45,6 +45,24 @@ export function berlinMidnightMs(ymd: string): number {
   }
   return utcMidnight - HOUR_MS;
 }
+
+const berlinHm = new Intl.DateTimeFormat('en-GB', { timeZone: WEEK_TIME_ZONE, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+
+/**
+ * The instant a Berlin clock shows `hm` ("HH:MM") on a calendar day, in ms, or null
+ * when the clocks skip that time in spring. In autumn an hour comes twice: the
+ * first one counts.
+ */
+export function berlinTimeMs(ymd: string, hm: string): number | null {
+  const [hours, minutes] = hm.split(':').map(Number);
+  const asUtc = toUtcMs(ymd) + (hours * 60 + minutes) * 60_000;
+  // Summer time first: it is the earlier instant when both offsets fit.
+  for (const offsetHours of [2, 1]) {
+    const candidate = new Date(asUtc - offsetHours * HOUR_MS);
+    if (berlinYmd(candidate) === ymd && berlinHm.format(candidate) === hm) return candidate.getTime();
+  }
+  return null;
+}
 const fromUtcMs = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 const YMD = /^[1-9]\d{3}-\d{2}-\d{2}$/;
 

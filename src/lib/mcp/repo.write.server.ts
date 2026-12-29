@@ -56,6 +56,19 @@ export type NewWorkoutLog = {
   startedAt: number;
 };
 
+/** A finished workout entered after the fact, built by `buildWorkoutLogDoc`. Only the keys named here reach the document. */
+export type NewPastWorkoutLog = {
+  /** Left out for a workout with no routine. */
+  routine?: { id: string; name: string };
+  exercises: Record<string, unknown>[];
+  exerciseIds: string[];
+  coachNotes: string;
+  /** Whole minutes. */
+  duration: number;
+  /** The real start in epoch milliseconds; left out when it is not known. */
+  startedAt?: number;
+};
+
 /** The merge of one performance entry: `planPerformanceEntry` decides it. */
 export type PerformanceEntryWrite = {
   exerciseId: string;
@@ -117,6 +130,12 @@ export type McpWriteRepo = {
    * The batch fails, and writes nothing, when that session id is taken.
    */
   createWorkoutLog(logId: string, log: NewWorkoutLog): Promise<void>;
+  /**
+   * One batch: a new log of one finished session (`sessionOpen: false`, never a deload),
+   * stamped with `recordedAt`, plus the merge of each performance entry. The batch fails,
+   * and writes nothing, when that session id is taken.
+   */
+  createPastWorkoutLog(logId: string, log: NewPastWorkoutLog, entries: PerformanceEntryWrite[]): Promise<void>;
   /**
    * One batch: `exercises` and `exerciseIds` of an existing log, plus the merge of
    * each performance entry. Every other field of the log stays as stored. The batch
@@ -183,6 +202,15 @@ export function createWriteRepo(
       if (entry.clearPR) data.personalRecord = removeField();
       return Object.keys(data).length > 0 ? [{ ref: entryRef, data }] : [];
     });
+
+  // The checks two or more log writes share: the last stop before the document.
+  const checkStart = (startedAt: unknown) => {
+    if (typeof startedAt !== 'number' || !Number.isFinite(startedAt) || startedAt <= 0) throw new Error('bad_start');
+  };
+  const checkFinish = (coachNotes: unknown, durationMin: number) => {
+    if (typeof coachNotes !== 'string' || coachNotes.length === 0 || coachNotes.length > MAX_COACH_NOTES_LENGTH) throw new Error('bad_notes');
+    if (!Number.isInteger(durationMin) || durationMin < 1 || durationMin > MAX_DURATION_MIN) throw new Error('bad_duration');
+  };
 
   return {
     async createExercise(id, exercise) {
@@ -268,7 +296,7 @@ export function createWriteRepo(
       const target = ref('workoutLogs', logId);
       if (!isSafeDocId(log.routineId)) throw new Error('bad_id');
       if (!Array.isArray(log.exercises) || log.exercises.length === 0 || !Array.isArray(log.exerciseIds)) throw new Error('bad_log');
-      if (typeof log.startedAt !== 'number' || !Number.isFinite(log.startedAt) || log.startedAt <= 0) throw new Error('bad_start');
+      checkStart(log.startedAt);
       const batch = db.batch();
       // The fields of an app save with no deload, plus the open marker and the start instant.
       batch.create(target, {
@@ -287,6 +315,34 @@ export function createWriteRepo(
       await batch.commit();
     },
 
+    async createPastWorkoutLog(logId, log, entries) {
+      const target = ref('workoutLogs', logId);
+      if (log.routine && !isSafeDocId(log.routine.id)) throw new Error('bad_id');
+      if (!Array.isArray(log.exercises) || log.exercises.length === 0 || !Array.isArray(log.exerciseIds)) throw new Error('bad_log');
+      checkFinish(log.coachNotes, log.duration);
+      if (log.startedAt !== undefined) checkStart(log.startedAt);
+      const merges = entryMerges(entries);
+      const batch = db.batch();
+      // The fields of a finished session; recordedAt is when it was entered.
+      batch.create(target, {
+        id: logId,
+        date: sessionDay(logId),
+        ...(log.routine ? { routineId: log.routine.id, routineName: String(log.routine.name ?? '') } : {}),
+        exercises: log.exercises,
+        exerciseIds: log.exerciseIds,
+        notes: '',
+        isDeload: false,
+        deloadApplied: false,
+        sessionOpen: false,
+        duration: log.duration,
+        coachNotes: log.coachNotes,
+        ...(log.startedAt !== undefined ? { startedAt: log.startedAt } : {}),
+        recordedAt: serverTimestamp(),
+      });
+      for (const merge of merges) batch.set(merge.ref, merge.data, { merge: true });
+      await batch.commit();
+    },
+
     async setWorkoutLogExercises(date, fields, entries) {
       const target = ref('workoutLogs', date);
       if (!Array.isArray(fields.exercises) || fields.exercises.length === 0 || !Array.isArray(fields.exerciseIds)) throw new Error('bad_log');
@@ -299,8 +355,7 @@ export function createWriteRepo(
 
     async finishWorkoutLog(date, coachNotes, durationMin) {
       const target = ref('workoutLogs', date);
-      if (typeof coachNotes !== 'string' || coachNotes.length === 0 || coachNotes.length > MAX_COACH_NOTES_LENGTH) throw new Error('bad_notes');
-      if (!Number.isInteger(durationMin) || durationMin < 1 || durationMin > MAX_DURATION_MIN) throw new Error('bad_duration');
+      checkFinish(coachNotes, durationMin);
       const batch = db.batch();
       batch.update(target, { coachNotes, sessionOpen: false, duration: durationMin });
       await batch.commit();

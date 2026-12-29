@@ -70,6 +70,7 @@ const WRITE_TOOLS: Record<string, boolean> = {
   create_exercise: false,
   create_routine: false,
   finish_workout: false,
+  log_past_workout: false,
   log_set: false,
   remove_exercise_from_routine: true,
   remove_last_set: false,
@@ -92,7 +93,7 @@ const NO_CONFIRM_NOTE = [
   'reorder_workout_exercises', 'remove_last_set', 'repeat_last',
 ];
 
-test('HTTP: initialize, then tools/list returns exactly the ten read tools and the twenty write tools', async () => {
+test('HTTP: initialize, then tools/list returns exactly the ten read tools and the twenty-one write tools', async () => {
   const handler = createMcpRouteHandler(deps());
 
   const initRes = await handler(post(KEY, initialize), ctx(KEY));
@@ -112,7 +113,7 @@ test('HTTP: initialize, then tools/list returns exactly the ten read tools and t
     annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean; idempotentHint?: boolean };
     inputSchema: { properties?: object };
   }> = list.result.tools;
-  assert.equal(tools.length, 30);
+  assert.equal(tools.length, 31);
   assert.deepEqual(tools.map(t => t.name).sort(), [...READ_TOOLS, ...Object.keys(WRITE_TOOLS)].sort());
   for (const tool of tools) {
     if (READ_TOOLS.includes(tool.name)) {
@@ -127,6 +128,7 @@ test('HTTP: initialize, then tools/list returns exactly the ten read tools and t
         assert.match(tool.description ?? '', /only after the user confirmed this exact change/);
       }
     }
+    if (tool.name === 'log_past_workout') assert.match(tool.description ?? '', /never in parallel/);
     for (const key of Object.keys(tool.inputSchema.properties ?? {})) {
       assert.doesNotMatch(key, /uid|user|owner/i, `${tool.name} must not take ${key}`);
     }
@@ -155,6 +157,7 @@ test('HTTP: a write tool call with invalid input never reaches the db', async ()
     { name: 'log_set', arguments: { exerciseId: 'row_back', setNumber: 1, weight: 80.3, reps: 8 } },
     { name: 'log_set', arguments: { exerciseId: 'row_back', setNumber: 0, weight: 80, reps: 8 } },
     { name: 'finish_workout', arguments: { coachNotes: '' } },
+    { name: 'log_past_workout', arguments: { date: '2027-02-30', exercises: [], durationMin: 0, coachNotes: '' } },
   ];
   for (const [i, params] of calls.entries()) {
     const res = await handler(post(KEY, { jsonrpc: '2.0', id: 10 + i, method: 'tools/call', params }), ctx(KEY));
