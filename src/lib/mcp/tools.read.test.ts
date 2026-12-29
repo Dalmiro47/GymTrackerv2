@@ -27,6 +27,8 @@ type Seed = {
   healthTruncated?: boolean;
   /** Exercise documents by id, for getExercise. */
   library?: Record<string, Record<string, unknown>>;
+  /** Performance entries by exercise id, for getPerformanceEntry. */
+  entries?: Record<string, Record<string, unknown>>;
   /** Routine history rows by routine id. */
   history?: Record<string, RawDoc[]>;
   historyTruncated?: boolean;
@@ -73,6 +75,11 @@ function fakeRepo(seed: Seed = {}, now: () => Date = NOW) {
       guard();
       const data = seed.library?.[id];
       return data ? { id, data } : null;
+    },
+    async getPerformanceEntry(exerciseId) {
+      calls.push(['getPerformanceEntry', exerciseId]);
+      guard();
+      return seed.entries?.[exerciseId] ?? null;
     },
     async listRoutineHistory(routineId) {
       calls.push(['listRoutineHistory', routineId]);
@@ -950,7 +957,12 @@ const sessionLibrary = {
 };
 
 test('get_current_workout: the open log with done sets, the next exercise and each target', async () => {
-  const { tools, calls } = fakeRepo({ logs: [openSession('2026-03-16'), ...history], library: sessionLibrary, profile: { language: 'es' } });
+  const { tools, calls } = fakeRepo({
+    logs: [openSession('2026-03-16'), ...history],
+    library: sessionLibrary,
+    entries: { [seeded.id]: { personalRecord: { reps: 5, weight: 90, date: 1, logId: '2025-06-01' } } },
+    profile: { language: 'es' },
+  });
   const out = body(await tools.get_current_workout({}));
   assert.equal(out.today, '2026-03-16');
   const session = out.session;
@@ -979,6 +991,8 @@ test('get_current_workout: the open log with done sets, the next exercise and ea
     repRange: { min: 6, max: 8 },
     loadIncrementKg: 2.5,
     lastSession: { date: '2026-03-09', sets: ['8x80'] },
+    // The stored PR, better than every set of the logs, with no date and no logId.
+    personalRecord: { weight: 90, reps: 5 },
     nextTarget: { source: 'engine', reason: 'confirm_top', weight: 80, reps: [8], basedOn: { date: '2026-03-09', isDeload: false } },
   });
   // A planned exercise has no sets of its own: the stored ones are a copy. The override is the structure.
@@ -994,6 +1008,7 @@ test('get_current_workout: the open log with done sets, the next exercise and ea
     warmupTemplate: 'MACHINE_COMPOUND',
     dumbbellLoad: 'perHand',
     lastSession: { date: '2026-03-09', sets: ['10x50', '9x50'] },
+    personalRecord: null,
     nextTarget: { source: 'engine', reason: 'add_rep', weight: 50, reps: [10, 10], basedOn: { date: '2026-03-09', isDeload: false } },
   });
   // Gone from the library: the log's copy of the range, and no last session.
@@ -1007,12 +1022,46 @@ test('get_current_workout: the open log with done sets, the next exercise and ea
     repRange: { min: 5, max: 8 },
     inLibrary: false,
     lastSession: null,
+    personalRecord: null,
     nextTarget: { source: 'engine', reason: 'no_session', weight: null, reps: null, basedOn: null },
   });
 
   assert.deepEqual(calls[0], ['getLogsBetween', '2026-03-15', '2026-03-16', 10]);
   // The history read is bounded: 180 days back from the session day.
   assert.deepEqual(calls.find(c => c[0] === 'getLogsSince'), ['getLogsSince', '2025-09-17', 910]);
+});
+
+test('get_current_workout: personalRecord is the stored PR, or null when there is none or it is not valid', async () => {
+  const pr = (personalRecord: unknown) => ({ 'my-lift': { lastPerformedDate: 1, personalRecord } });
+  const cases: Array<[string, Record<string, Record<string, unknown>>, unknown]> = [
+    ['a stored PR, without its date and logId', pr({ reps: 5, weight: 60, date: 1, logId: '2025-06-01' }), { weight: 60, reps: 5 }],
+    ['weight 0 is a bodyweight PR', pr({ reps: 12, weight: 0, date: 1, logId: '2025-06-01' }), { weight: 0, reps: 12 }],
+    ['no entry', {}, null],
+    ['an entry without the field', { 'my-lift': { lastPerformedDate: 1 } }, null],
+    ['null', pr(null), null],
+    ['not an object', pr('60x5'), null],
+    ['weight is a string', pr({ reps: 5, weight: '60' }), null],
+    ['weight is NaN', pr({ reps: 5, weight: NaN }), null],
+    ['reps is infinite', pr({ reps: Infinity, weight: 60 }), null],
+    ['no reps', pr({ weight: 60 }), null],
+  ];
+  for (const [label, entries, expected] of cases) {
+    const { tools } = fakeRepo({ logs: [openSession('2026-03-16'), ...history], library: sessionLibrary, entries });
+    const [, second] = body(await tools.get_current_workout({})).session.exercises;
+    assert.deepEqual(second.personalRecord, expected, label);
+  }
+});
+
+test('get_current_workout: one performance entry read per distinct safe exercise id', async () => {
+  const lift = (exerciseId: string) => ({ exerciseId, name: 'My Lift', muscleGroup: 'Back', performed: false, sets: [] });
+  const { tools, calls } = fakeRepo({
+    logs: [log('2026-03-16', [lift('my-lift'), lift('other'), lift('my-lift'), lift('bad/id')], { sessionOpen: true })],
+    entries: { 'my-lift': { personalRecord: { reps: 5, weight: 60 } } },
+  });
+  const { exercises } = body(await tools.get_current_workout({})).session;
+  assert.deepEqual(calls.filter(c => c[0] === 'getPerformanceEntry'), [['getPerformanceEntry', 'my-lift'], ['getPerformanceEntry', 'other']]);
+  // Every row has the key, the repeated one and the one with a bad id included.
+  assert.deepEqual(exercises.map((ex: { personalRecord: unknown }) => ex.personalRecord), [{ weight: 60, reps: 5 }, null, { weight: 60, reps: 5 }, null]);
 });
 
 test('get_current_workout: a session started yesterday is still the current one; next is null when nothing is planned', async () => {

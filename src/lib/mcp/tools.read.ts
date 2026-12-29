@@ -33,8 +33,8 @@ const DEFAULT_HEALTH_DAYS = 30;
 /** get_health leaves hrBands out over a longer range than this, to keep the answer small. */
 const MAX_HR_BANDS_DAYS = 31;
 
-/** What the read tools read: the base repo plus two single-purpose reads the write tools also use. */
-export type ReadToolsRepo = McpRepo & Pick<McpWriteReads, 'getExercise' | 'listRoutineHistory'>;
+/** What the read tools read: the base repo plus three single-purpose reads the write tools also use. */
+export type ReadToolsRepo = McpRepo & Pick<McpWriteReads, 'getExercise' | 'getPerformanceEntry' | 'listRoutineHistory'>;
 
 // ─── Input schemas ───────────────────────────────────────────────────
 
@@ -119,6 +119,14 @@ const progressFieldsOf = (lib: RawDoc | null) => ({
   progressionSince: str(lib?.data.progressionSince),
   coachTarget: readCoachTarget(lib?.data.coachTarget),
 });
+
+/** The stored PR of a performance entry, the one the app shows; null when there is none or a value is not a number. Weight 0 is valid. */
+function storedPR(entry: Record<string, unknown> | null) {
+  const pr = entry?.personalRecord as { weight?: unknown; reps?: unknown } | null | undefined;
+  const weight = num(pr?.weight);
+  const reps = num(pr?.reps);
+  return weight === null || reps === null ? null : { weight, reps };
+}
 
 const languageOf = (profile: Record<string, unknown> | null): Language =>
   isLanguage(profile?.language) ? profile.language : DEFAULT_LANGUAGE;
@@ -423,10 +431,11 @@ export function createReadTools(repo: ReadToolsRepo, now: () => Date = () => new
         const elapsedMin = elapsedMs >= 0 ? Math.floor(elapsedMs / 60_000) : null;
         const logged = records(doc.data.exercises);
         const ids = [...new Set(logged.map(ex => str(ex.exerciseId)).filter(isSafeDocId))];
-        const [history, profile, library] = await Promise.all([
+        const [history, profile, library, entries] = await Promise.all([
           repo.getLogsSince(addDays(date, -LAST_SESSION_WINDOW_DAYS), (LAST_SESSION_WINDOW_DAYS + 2) * MAX_SESSION_SEQ),
           repo.getProfile(),
           Promise.all(ids.map(async id => [id, await repo.getExercise(id)] as const)).then(rows => new Map(rows)),
+          Promise.all(ids.map(async id => [id, await repo.getPerformanceEntry(id)] as const)).then(rows => new Map(rows)),
         ]);
         const language = languageOf(profile);
         // Newest first: every session before the open one, earlier ones of its day included.
@@ -465,6 +474,7 @@ export function createReadTools(repo: ReadToolsRepo, now: () => Date = () => new
             // Only present when false: the exercise is gone from the library.
             ...(lib ? {} : { inLibrary: false }),
             lastSession: last ? { date: last.date, sets: setsOut(last.sets), ...(last.isDeload ? { isDeload: true } : {}) } : null,
+            personalRecord: storedPR(entries.get(exerciseId) ?? null),
             nextTarget,
           };
         });
@@ -835,7 +845,8 @@ export function registerReadTools(server: McpServer, repo: ReadToolsRepo, now?: 
         `exercise. elapsedMin is the whole minutes since start_workout (null when unknown). The target of an exercise is its rep range (progressiveOverload, repRange) and lastSession: the ` +
         `sets of the last session where it was lifted, not a deload, in the last 180 days; when only deload sessions exist, ` +
         `the newest of them with isDeload true (null when none). Earlier sessions of the same day count too, and ` +
-        `lastSession gives the day only. ${TARGET_NOTE} It does not change while the sets of this session are logged. A ` +
+        `lastSession gives the day only. personalRecord is the stored PR of the exercise (the heaviest single set; reps break a tie), null when there is none; ` +
+        `it includes sets already logged in this session. Use it, not get_exercise_history, to show the PR. ${TARGET_NOTE} It does not change while the sets of this session are logged. A ` +
         `routine stores no set count; use the count of lastSession. ${SETS_NOTE} Log each set with log_set and ` +
         `close the session with finish_workout. ` +
         `Edit the open session with add_workout_exercise, remove_workout_exercise, replace_workout_exercise, ` +
