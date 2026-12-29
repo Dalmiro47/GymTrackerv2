@@ -92,7 +92,7 @@ export function buildWorkoutLogDoc(logId: string, workoutLogPayload: WorkoutLog)
     delete (payloadForFirestore as any).routineName;
     clearFields.push('routineName');
   }
-  // `duration` is left out, never cleared: only the MCP finish_workout tool writes it and
+  // `duration` is left out, never cleared: only the MCP (finish_workout, log_past_workout) writes it and
   // the Training Log page does not load it, so clearing it here would remove it on every app save.
   if (payloadForFirestore.duration === undefined || payloadForFirestore.duration === null) {
     delete (payloadForFirestore as any).duration;

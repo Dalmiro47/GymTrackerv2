@@ -590,3 +590,62 @@ test('createWorkoutLog: a later session of a day has its own id and the day as d
   }
   assert.equal(batches.length, 1);
 });
+
+// ─── createPastWorkoutLog ────────────────────────────────────────────
+
+const pastLog = { exercises: logExercises, exerciseIds: ['cable-fly_chest'], coachNotes: 'Good session', duration: 55 };
+
+test('createPastWorkoutLog: one batch, a create of a finished log plus the merge of each entry', async () => {
+  const { repo, batches } = fakeDb();
+  // An extra key on the argument must not reach the document.
+  const log = { ...pastLog, isDeload: true, sessionOpen: true, notes: 'hacked', recordedAt: 5, id: 'x', date: 'y' };
+  await repo.createPastWorkoutLog(`${LOG_DAY}_2`, log, [
+    { exerciseId: 'cable-fly_chest', fields: { lastPerformedDate: 5 }, clearPR: false },
+    { exerciseId: 'row_back', fields: {}, clearPR: false },
+  ]);
+  assert.equal(batches.length, 1);
+  assert.equal(batches[0].commits, 1);
+  const data = {
+    id: `${LOG_DAY}_2`,
+    date: LOG_DAY,
+    exercises: logExercises,
+    exerciseIds: ['cable-fly_chest'],
+    notes: '',
+    isDeload: false,
+    deloadApplied: false,
+    sessionOpen: false,
+    duration: 55,
+    coachNotes: 'Good session',
+    recordedAt: TS,
+  };
+  assert.deepEqual(batches[0].ops, [
+    { kind: 'create', path: `${LOG_PATH}_2`, data },
+    { kind: 'set', path: `${ROOT}performanceEntries/cable-fly_chest`, data: { lastPerformedDate: 5 }, options: { merge: true } },
+  ]);
+
+  await repo.createPastWorkoutLog(LOG_DAY, { ...pastLog, routine: { id: 'push-day', name: 'Push Day' }, startedAt: STARTED_AT }, []);
+  assert.deepEqual(batches[1].ops, [
+    { kind: 'create', path: LOG_PATH, data: { ...data, id: LOG_DAY, routineId: 'push-day', routineName: 'Push Day', startedAt: STARTED_AT } },
+  ]);
+});
+
+test('createPastWorkoutLog: a taken id fails the whole batch: the stored log stays and no entry is written', async () => {
+  const existing = { id: LOG_DAY, notes: 'mine' };
+  const { repo, store } = fakeDb({ [LOG_PATH]: existing });
+  await assert.rejects(repo.createPastWorkoutLog(LOG_DAY, pastLog, [{ exerciseId: 'cable-fly_chest', fields: { lastPerformedDate: 5 }, clearPR: false }]));
+  assert.equal(store.get(LOG_PATH), existing);
+  assert.equal(store.size, 1);
+});
+
+test('createPastWorkoutLog: a bad id or bad content opens no batch', async () => {
+  const { repo, batches } = fakeDb();
+  for (const bad of ['', 'a/b', '..', '2027-02-30', `${LOG_DAY}_1`, `${LOG_DAY}_6`]) await assert.rejects(repo.createPastWorkoutLog(bad, pastLog, []), bad);
+  await assert.rejects(repo.createPastWorkoutLog(LOG_DAY, pastLog, [{ exerciseId: 'a/b', fields: { lastPerformedDate: 1 }, clearPR: false }]));
+  for (const bad of [
+    { exercises: [] }, { coachNotes: '' }, { coachNotes: 'x'.repeat(2001) }, { duration: 0 }, { duration: 301 }, { duration: 1.5 },
+    { routine: { id: 'a/b', name: 'x' } }, { startedAt: 0 }, { startedAt: NaN },
+  ]) {
+    await assert.rejects(repo.createPastWorkoutLog(LOG_DAY, { ...pastLog, ...bad }, []), JSON.stringify(bad).slice(0, 60));
+  }
+  assert.equal(batches.length, 0);
+});

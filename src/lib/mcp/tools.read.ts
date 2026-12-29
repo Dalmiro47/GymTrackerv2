@@ -364,7 +364,7 @@ export function createReadTools(repo: ReadToolsRepo, now: () => Date = () => new
           notes: str(doc.data.notes),
           // Written by the workout tools: the coach summary, and the open marker only while the session is open.
           coachNotes: str(doc.data.coachNotes),
-          // Whole minutes, stored by finish_workout.
+          // Whole minutes, stored by finish_workout or log_past_workout.
           duration: num(doc.data.duration) ?? undefined,
           ...openMark(doc),
           exercises: records(doc.data.exercises).map(ex => ({
@@ -801,7 +801,7 @@ export function registerReadTools(server: McpServer, repo: ReadToolsRepo, now?: 
         `sessionId and kind (strength, cardio or other). ${SETS_NOTE} ` +
         `${STATUS_NOTE} isDeload marks a deload or a comeback session: a deload made in the app holds reduced weights and sets, ` +
         `one marked with set_log_deload holds the sets as lifted. coachNotes is the coach summary and ` +
-        `duration the length in whole minutes that finish_workout stored for that session, when there is one. ${OPEN_NOTE} ${UTC_NOTE} ${NAMES_NOTE}`,
+        `duration the length in whole minutes that finish_workout or log_past_workout stored for that session, when there is one. ${OPEN_NOTE} ${UTC_NOTE} ${NAMES_NOTE}`,
       inputSchema: toolSchemas.get_recent_logs,
       annotations,
     },

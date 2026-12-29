@@ -4,6 +4,13 @@ Newest first. Dates carry only the precision that was recorded. Rules live in AG
 
 `REVIEW.md`, cited below, is the 2026-06-11 code review, removed from the tree and kept in git history (added in commit `aadc5dc`).
 
+## 2026-12-29: log_past_workout stores a workout that was not logged live
+
+- **Decision:** a new MCP write tool stores one finished workout of the last 90 days, today included, in one call and one batch: a `create` of a new session plus the merge of each performance entry. It never changes an existing log. The rows and the document come from the shared builders, and the entries from `planPerformanceEntry`, so an older workout never replaces a newer last performance and a better set raises the PR on its own day. `recordedAt` is when it was entered; `startedAt` is stored only when the user gave the real start. A day that already holds one of the exercises, or the routine, is refused as `possible_duplicate` until the user says it is a different session, so a retry after a lost reply writes nothing. That covers a retry of the same call without `repeat`.
+- **Why:** the MCP could only log a workout live, so one that was already done (a football match of yesterday) had no way in.
+- **Rejected:** a date on `start_workout`: the live tools only look at today and yesterday, so an unfinished past session would stay open and hidden.
+- **Known limits:** corrections and deletes are done in the app, which has no input for the duration, the start or the coach notes: for those, or a wrong date, delete the log there and store it again. Calls sent in parallel for the same exercise read the performance entry before either one writes it, so the last commit wins and the PR or the last performance can be wrong; the logs stay right. The tool description asks for one call after the other; a transaction would be a larger change. A workout added to a day with other sessions gets the last number, even if it happened earlier. A call with `repeat: true` has no duplicate check, so read the logs before a retry of one. In autumn a start time in the hour that comes twice counts as the first one. A save from a `/log` page of that day opened before the call writes over the exercises of the new log, when it is the first of its day. An open log older than yesterday blocks its own day, and no tool closes it.
+
 ## 2026-12-29: get_current_workout returns the stored PR
 
 - **Decision:** every exercise of `get_current_workout` has `personalRecord: { weight, reps }`, or null. It is `performanceEntries/{exerciseId}.personalRecord`, the value the app shows. A missing or invalid value is null; weight 0 is valid. Read only: how a PR is set does not change.
