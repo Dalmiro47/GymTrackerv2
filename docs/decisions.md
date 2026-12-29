@@ -4,6 +4,13 @@ Newest first. Dates carry only the precision that was recorded. Rules live in AG
 
 `REVIEW.md`, cited below, is the 2026-06-11 code review, removed from the tree and kept in git history (added in commit `aadc5dc`).
 
+## 2026-12-29: get_current_workout returns the stored PR
+
+- **Decision:** every exercise of `get_current_workout` has `personalRecord: { weight, reps }`, or null. It is `performanceEntries/{exerciseId}.personalRecord`, the value the app shows. A missing or invalid value is null; weight 0 is valid. Read only: how a PR is set does not change.
+- **Why:** the Gym Coach shows the official PR during a workout. Without it, it made an extra history call and showed the best mark it found, which may not be the PR.
+- **Rejected:** computing it from the logs (a bounded window can miss the PR, and the result can differ from the app).
+- **Known limit:** one more Firestore read per exercise in each call.
+
 ## 2026-12-28: The importer stores workouts from the Watch's first day, 2026-02-13
 
 - **Decision:** `WORKOUTS_FROM` moves from 2026-12-28 to 2026-02-13, the first day of the Watch data (2026-11-16 entry). The guard stays: a list before that day is refused. The stored shape, the validator and fill only are unchanged.

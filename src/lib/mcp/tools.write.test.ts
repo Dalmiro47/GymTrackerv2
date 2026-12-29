@@ -1716,6 +1716,17 @@ test('log_set: the first set replaces the copied sets and marks the exercise per
   });
 });
 
+test('log_set: get_current_workout returns the new PR once a set of the open session beats it', async () => {
+  const db = fakeDb(withOpenLog());
+  const benchPR = async () => {
+    const { session } = ok(await db.read.get_current_workout({}));
+    return session.exercises.find((ex: Data) => ex.exerciseId === BENCH).personalRecord;
+  };
+  assert.deepEqual(await benchPR(), { weight: 80, reps: 8 });
+  ok(await db.tools.log_set({ exerciseId: BENCH, setNumber: 1, weight: 82.5, reps: 8 }));
+  assert.deepEqual(await benchPR(), { weight: 82.5, reps: 8 });
+});
+
 test('log_set: a PR goes up with the Berlin midnight of the log day as its date', async () => {
   const db = fakeDb(withOpenLog());
   ok(await db.tools.log_set({ exerciseId: BENCH, setNumber: 1, weight: 82.5, reps: 8 }));
@@ -2942,6 +2953,8 @@ test('regression: one session per day, a full session gives the same answers, wr
       delete day.sessions;
       delete day.session?.kind;
     }
+    // Added to get_current_workout later; the write answers keep their own personalRecord.
+    for (const ex of answer.session?.exercises ?? []) delete ex.personalRecord;
   }
   assert.deepEqual(flow, { ...before, answers: before.answers.map(withStringSets) });
 });
